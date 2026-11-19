@@ -182,6 +182,14 @@ pub enum Command {
         account_index: u32,
         scan_to: Option<u32>,
     },
+    /// Store the next account before it is funded: the library derives it
+    /// at the highest stored account index plus one (awaiting accounts
+    /// count as stored) and writes it, asking no node. The command carries
+    /// no index, so the interface can never offer one. It needs the wallet
+    /// open (the master seed, like any acting command) and answers with
+    /// [`crate::Reply::Added`]; an account the store already holds is
+    /// refused as a reply, and nothing was written twice.
+    Add,
     /// Ask the node about derived accounts `0..=to`, `to` from 1 to
     /// [`crate::DISCOVER_MAX_TO`] as at the command line; nothing is
     /// written. A cancel stops it between two requests, and it then reports

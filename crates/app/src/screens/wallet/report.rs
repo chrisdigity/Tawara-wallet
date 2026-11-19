@@ -269,8 +269,8 @@ pub fn notice(wallet: &WalletView) -> Option<Report<'_>> {
         .accounts
         .iter()
         .filter_map(|a| match a.state {
-            // A new account is not paused.
-            AccountState::Diverged { kind, .. } if !a.is_new() => Some((a, kind)),
+            // An account awaiting balance is not paused.
+            AccountState::Diverged { kind, .. } => Some((a, kind)),
             _ => None,
         })
         .collect();
@@ -688,6 +688,10 @@ pub fn missed_block(m: &Missed) -> Report<'_> {
 pub fn review(a: &AccountReport) -> Report<'_> {
     let r = match &a.state {
         AccountState::Diverged { kind, .. } => return diverged(*kind, &a.text),
+        // The library's own name for the state, and the fact that matters:
+        // the raw walk's page below carries the rest.
+        AccountState::AwaitingBalance { .. } => Report::new(Tone::Note, "Awaiting balance")
+            .says("The account is stored, and the chain has not answered for it yet."),
         AccountState::InSync { .. } if a.spendable => Report::new(
             Tone::Note,
             "Address confirmed: the chain holds it at the key this keystore expects",

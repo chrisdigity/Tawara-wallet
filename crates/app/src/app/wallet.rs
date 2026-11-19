@@ -665,6 +665,10 @@ pub enum WalletMsg {
     Discover,
     /// Add derived account N, as the sweep found it.
     Add(u32),
+    /// Add the next account in the wallet's index chain, stored before it
+    /// is funded: the library chooses the index, and the command carries
+    /// none. One add at a time.
+    AddNextAccount,
     From(AccountId),
     /// Page 1 of 4 on a phone: "Change" opens the account list under the From
     /// line, or closes it.
@@ -2037,6 +2041,13 @@ impl App {
                     Purpose::Restore,
                 );
             }
+            WalletMsg::AddNextAccount => {
+                // The library chooses the index: the command carries none.
+                // One add at a time: the page waits on this command, so the
+                // button is idle until it answers.
+                self.page_error(None);
+                self.send(Command::Add, Purpose::Add);
+            }
             WalletMsg::From(account) => {
                 // Choosing an account closes the list it was chosen from.
                 if let Some(WalletPage {
@@ -3103,6 +3114,25 @@ impl App {
                 self.end_auto_add();
                 self.refused(r);
             }
+            // The add answered: the account is stored. Success goes straight
+            // back to the wallet tab, where the new row simply is; the
+            // wallet it reopened carries it. A store that could not be read
+            // back (a Locked event follows), or a wallet that would not
+            // open again (the store stays open with the library's page as
+            // its notice), says so where the add was asked for; the add
+            // stands either way.
+            (Purpose::Add, Reply::Added { opened, .. }) => match opened {
+                Ok(view) => {
+                    self.model.wallet = Some(view);
+                    self.open(To::Dashboard);
+                    return crate::screens::page_top();
+                }
+                Err(r) => self.page_error(Some(r.text)),
+            },
+            (Purpose::Add, Reply::Refused(r)) => {
+                // Rendered inline where the add was requested.
+                self.refused(r);
+            }
             (Purpose::StakeInfo, Reply::StakeInfo(view)) => {
                 if let Some(s) = self.stake_page()
                     && s.account == Some(view.account)
@@ -3287,10 +3317,16 @@ impl App {
                     state,
                     spendable,
                     settled,
+                    view,
                     ..
                 },
             ) => {
-                self.set_row(account, state, spendable);
+                match view {
+                    // The check made an account rejoin and reopened the
+                    // store: every row is the reopen's.
+                    Some(view) => self.model.wallet = Some(view),
+                    None => self.set_row(account, state, spendable),
+                }
                 if let Some(settled) = settled {
                     self.model.show_settled(settled);
                 }
@@ -3306,12 +3342,18 @@ impl App {
                     state,
                     spendable,
                     settled,
+                    view,
                     ..
                 },
             ) => {
                 super::trace(|| format!("balance check answered: {} {state:?}", account.hex()));
                 self.model.balance_checking.remove(&account);
-                self.set_row(account, state, spendable);
+                match view {
+                    // The check made an account rejoin and reopened the
+                    // store: every row is the reopen's.
+                    Some(view) => self.model.wallet = Some(view),
+                    None => self.set_row(account, state, spendable),
+                }
                 if let Some(settled) = settled {
                     self.model.show_settled(settled);
                 }
@@ -3338,13 +3380,18 @@ impl App {
                     spendable,
                     text,
                     settled,
+                    view,
                 },
             ) => {
                 // The worker's word on spending, not one worked out here: a
                 // check that failed and then one that reconciled leave an
-                // account the wallet held spendable again, and one set aside
-                // when it opened stays aside.
-                self.set_row(account, state.clone(), spendable);
+                // account the wallet held spendable again, and a check that
+                // made one the wallet had set aside rejoin reopened the
+                // store, whose carried view has every row as it left them.
+                match view {
+                    Some(view) => self.model.wallet = Some(view),
+                    None => self.set_row(account, state.clone(), spendable),
+                }
                 // A check that settled the account says so, with the page of
                 // its settlement, in place of what the check found.
                 let was_settled = settled.is_some();

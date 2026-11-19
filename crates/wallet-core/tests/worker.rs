@@ -14,7 +14,8 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use mochimo_crypto::keystore::{self, Keystore, Unlock};
+use mochimo_crypto::Secret;
+use mochimo_crypto::keystore::{self, Init, Kdf, Keystore, NONCE_SEED_LEN, SALT_LEN, Unlock};
 use mochimo_crypto::tx::wire::Transaction;
 use support::*;
 use tawara_wallet_core::explorer::IndexState;
@@ -398,36 +399,35 @@ fn without_a_node_or_with_a_silent_one_the_store_stays_open() {
 }
 
 #[test]
-fn a_store_nobody_has_paid_stays_a_store_until_it_is() {
+fn a_wallet_nobody_has_paid_opens_with_its_account_awaiting() {
     let scratch = Scratch::new("unpaid");
     let mut h = Harness::with_node();
     let view = opened(h.create_from_phrase(&scratch.store()));
     assert!(
-        !view.opened,
-        "nothing on the ledger: the wallet cannot open: {view:?}"
+        view.opened,
+        "an account the chain has not answered for never blocks startup: {view:?}"
     );
     assert_eq!(view.accounts.len(), 1);
-    // The library's reading of "account not found", word for word: it
-    // cannot tell a new account from an emptied one or a failed lookup.
-    assert!(
-        matches!(&view.accounts[0].state, AccountState::Diverged {
-            kind: DivergenceKind::NotFound,
-            report,
-            advance_to: None,
-            ..
-        } if report.contains("account not found")),
-        "{:?}",
-        view.accounts[0].state
+    // The library's own partition: the account is awaiting balance, at
+    // position 0 of the wallet's index chain, holding nothing.
+    assert_eq!(
+        view.accounts[0].state,
+        AccountState::AwaitingBalance { position: Some(0) }
     );
-    let notice = view.notice.expect("a store that is not whole says so");
-    assert_eq!(notice.kind, NoticeKind::NotWhole);
-    assert!(notice.starts_with("THIS STORE IS NOT WHOLE"), "{notice}");
-    assert!(!notice.ends_with("---"), "{notice:?}");
+    assert!(!view.accounts[0].spendable);
+    assert_eq!(view.notice, None);
+    assert_eq!(view.total(), Total::NothingReceived);
 
-    h.chain
-        .hold(tag(0), address(0, view.accounts[0].index), FUNDS);
+    // Funding the displayed address is the whole of the activation: the
+    // next reconciliation that shows the account makes it ordinary.
+    h.chain.hold(tag(0), address(0, 0), FUNDS);
     let view = opened(h.call(Command::Refresh));
     assert!(view.opened, "{view:?}");
+    assert_eq!(
+        view.accounts[0].state,
+        AccountState::InSync { balance: FUNDS }
+    );
+    assert!(view.accounts[0].spendable);
     assert_eq!(view.total(), Total::Whole(u128::from(FUNDS)));
 }
 
@@ -726,6 +726,7 @@ fn a_check_settles_a_landed_spend_and_says_what_it_did() {
             spendable,
             text,
             settled,
+            ..
         } => {
             assert_eq!(
                 state,
@@ -750,6 +751,37 @@ fn a_check_settles_a_landed_spend_and_says_what_it_did() {
         }
     );
     assert!(view.settled.is_empty());
+}
+
+// The same promotion with no archive involved -- the isolation finding: the
+// archive flow was never load-bearing. A new account added while it awaits
+// balance is made spendable by the check that learns its balance. Its
+// archived twin, a_balance_check_makes_a_funded_account_spendable_archived_
+// or_not, rides with the commit that brought the archive.
+#[test]
+fn a_balance_check_makes_a_funded_account_spendable_without_an_archive() {
+    let scratch = Scratch::new("check-rejoins");
+    let (mut h, _) = funded(&scratch);
+    let added = match h.call(Command::Add) {
+        Reply::Added { account, .. } => account,
+        other => panic!("expected the added account, got {other:?}"),
+    };
+    h.chain.hold(tag(1), address(1, 0), FUNDS);
+    let (state, spendable, view) = match h.call(Command::Status {
+        account: added,
+        scan_to: None,
+    }) {
+        Reply::Status {
+            state, spendable, view, ..
+        } => (state, spendable, view),
+        other => panic!("expected the status, got {other:?}"),
+    };
+    assert_eq!(state, AccountState::InSync { balance: FUNDS });
+    assert!(spendable, "a funded account is spendable once its read says so");
+    let view = view.expect("the check that made the account rejoin carries the reopened store");
+    let row = row_of(&view, added);
+    assert_eq!(row.state, AccountState::InSync { balance: FUNDS }, "{row:?}");
+    assert!(row.spendable, "{row:?}");
 }
 
 #[test]
@@ -1713,6 +1745,429 @@ fn restoring_and_discovering_derived_accounts() {
     }
 }
 
+// ------------------------------------------------- add, awaiting balance
+
+// The add's already-stored refusal (the command line's pre-check naming the
+// held account, the keystore's insert-only `Error::Exists` behind it) has no
+// test here, and cannot have one at this seam: `Command::Add` carries no
+// index, and the library chooses the highest stored index plus one, so the
+// account it derives next is never one the store holds. Every store write
+// path open to a test (`create`, `restore`, `add`, the keystore's own
+// insert-only `add`) records an account under the tag its own derivation
+// makes, so no store can hold `tag(master, next)` under a lower index. The
+// refusal is defense in depth, and the library's own `add --account N` tests
+// cover it where an explicit index can reach it
+// (mcm-rust-cli-windows, `add_takes_an_explicit_index_and_refuses_one_already_stored`).
+// The interface's handling of such a refusal, when it ever surfaces, is
+// asserted in the application's own tests.
+
+#[test]
+fn an_add_stores_the_next_account_before_it_is_funded() {
+    let scratch = Scratch::new("add");
+    let (mut h, _) = funded(&scratch);
+
+    match h.call(Command::Add) {
+        Reply::Added {
+            account_index,
+            account,
+            destination: shown,
+            opened: Ok(view),
+        } => {
+            // The library chose the index: the highest stored account index
+            // plus one, and account 0 is the store's only one. The command
+            // carried none.
+            assert_eq!(account_index, 1);
+            assert_eq!(account, AccountId::from_tag(tag(1)));
+            assert_eq!(shown.as_deref(), Some(destination(1).as_str()));
+            assert!(view.opened, "{view:?}");
+
+            // The new row is simply there: an awaiting account at position
+            // 1, holding nothing, not spendable.
+            let row = view
+                .accounts
+                .iter()
+                .find(|r| r.id == account)
+                .expect("the added account's row");
+            assert_eq!(
+                row.state,
+                AccountState::AwaitingBalance { position: Some(1) }
+            );
+            assert_eq!(row.state.balance(), Some(0), "it holds nothing yet");
+            assert!(!row.spendable);
+
+            // The funded account is untouched, and the total counts the
+            // awaiting account as zero. The rows are the store's, in its
+            // own order.
+            assert_eq!(view.accounts.len(), 2, "{view:?}");
+            let first = view
+                .accounts
+                .iter()
+                .find(|r| r.id == account0())
+                .expect("the funded account's row");
+            assert_eq!(first.state, AccountState::InSync { balance: FUNDS });
+            assert!(first.spendable);
+            assert_eq!(view.total(), Total::Whole(u128::from(FUNDS)));
+        }
+        other => panic!("expected the added account, got {other:?}"),
+    }
+}
+
+#[test]
+fn each_add_takes_the_next_index_and_awaiting_accounts_count_as_stored() {
+    let scratch = Scratch::new("add-batch");
+    let (mut h, _) = funded(&scratch);
+
+    // Two adds in a row: distinct fresh accounts, at 1 then 2.
+    let mut tags = Vec::new();
+    for expected in [1u32, 2] {
+        match h.call(Command::Add) {
+            Reply::Added {
+                account_index,
+                account,
+                destination: shown,
+                opened: Ok(view),
+            } => {
+                assert_eq!(account_index, expected);
+                tags.push(account);
+                let row = view
+                    .accounts
+                    .iter()
+                    .find(|r| r.id == account)
+                    .expect("the added account's row");
+                assert_eq!(
+                    row.state,
+                    AccountState::AwaitingBalance {
+                        position: Some(expected)
+                    }
+                );
+                assert_eq!(shown.as_deref(), Some(destination(expected).as_str()));
+                assert_eq!(view.accounts.len(), 1 + expected as usize, "{view:?}");
+            }
+            other => panic!("expected the added account {expected}, got {other:?}"),
+        }
+    }
+    assert_ne!(tags[0], tags[1], "each click prepares a distinct account");
+    assert_eq!(tags[0], AccountId::from_tag(tag(1)));
+    assert_eq!(tags[1], AccountId::from_tag(tag(2)));
+
+    // The totals count them as zero, and a wallet of nothing but awaiting
+    // accounts has received nothing.
+    let view = opened(h.call(Command::Refresh));
+    assert_eq!(
+        view.total(),
+        Total::Whole(u128::from(FUNDS)),
+        "awaiting accounts count as zero: {view:?}"
+    );
+}
+
+#[test]
+fn an_add_works_from_a_store_with_no_node() {
+    // Nothing open at all.
+    let mut h = Harness::new();
+    assert_eq!(refusal(h.call(Command::Add)).kind, RefusalKind::NotUnlocked);
+
+    // A store open on its own, no node chosen: the add page still previews
+    // the next account, and the add needs the seed, not the chain.
+    let scratch = Scratch::new("add-no-node");
+    let dir = scratch.store();
+    let view = opened(h.create_from_phrase(&dir));
+    assert!(!view.opened, "no node, so the store stands on its own");
+    let added = match h.call(Command::Add) {
+        Reply::Added {
+            account_index,
+            account,
+            opened: Ok(view),
+            ..
+        } => {
+            assert_eq!(account_index, 1);
+            // The account is stored before it is funded, so its row reads as
+            // awaiting balance even though no node was asked.
+            let row = view
+                .accounts
+                .iter()
+                .find(|r| r.id == account)
+                .expect("the added account's row");
+            assert_eq!(
+                row.state,
+                AccountState::AwaitingBalance { position: Some(1) }
+            );
+            assert_eq!(row.state.balance(), Some(0), "it holds nothing yet");
+            assert!(!row.spendable);
+            account
+        }
+        other => panic!("expected the added account, got {other:?}"),
+    };
+
+    // The account is in the store: a fresh unlock, still with no node, holds
+    // it.
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    assert_eq!(h.wait_locked(Duration::from_secs(5)), LockReason::Asked);
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert!(!view.opened);
+    assert!(
+        view.accounts.iter().any(|r| r.id == added),
+        "the account is stored: {view:?}"
+    );
+}
+
+#[test]
+fn an_added_account_is_there_after_a_restart() {
+    let scratch = Scratch::new("add-restart");
+    let dir = scratch.store();
+    let (mut h, _) = funded(&scratch);
+    let _ = match h.call(Command::Add) {
+        Reply::Added { account, .. } => account,
+        other => panic!("expected the added account, got {other:?}"),
+    };
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    assert_eq!(h.wait_locked(Duration::from_secs(5)), LockReason::Asked);
+
+    // The prepared account is stored like any account: unlocking shows it,
+    // from the library's partition at open.
+    let view = opened(h.unlock(&dir, PASSWORD));
+    let row = view
+        .accounts
+        .iter()
+        .find(|r| r.id == AccountId::from_tag(tag(1)))
+        .expect("the prepared account survived the restart");
+    assert_eq!(
+        row.state,
+        AccountState::AwaitingBalance { position: Some(1) }
+    );
+}
+
+#[test]
+fn an_awaiting_account_receives_at_its_first_key() {
+    let scratch = Scratch::new("add-receive");
+    let (mut h, _) = funded(&scratch);
+    let added = match h.call(Command::Add) {
+        Reply::Added { account, .. } => account,
+        other => panic!("expected the added account, got {other:?}"),
+    };
+    // Reading is permitted: the address is how the account gets funded.
+    match h.call(Command::Receive { account: added }) {
+        Reply::Receive(view) => {
+            assert_eq!(view.account, added);
+            assert_eq!(view.destination.as_deref(), Some(destination(1).as_str()));
+            assert_eq!(view.index, 0);
+            assert_eq!(view.ledger_address, hex_of(&address(1, 0)));
+        }
+        other => panic!("expected the awaiting account's address, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_add_refuses_when_the_index_range_is_spent() {
+    let scratch = Scratch::new("add-range");
+    let dir = scratch.store();
+    let (mut h, _) = funded(&scratch);
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    assert_eq!(h.wait_locked(Duration::from_secs(5)), LockReason::Asked);
+
+    // The test writes the last index the store can hold, directly, so the
+    // library's next-index choice has no successor.
+    let mut written = Keystore::open(
+        &dir,
+        &Unlock {
+            password: PASSWORD.as_bytes(),
+            nonce_seed: [3; 32],
+        },
+    )
+    .expect("the test opens the store");
+    written
+        .add(mochimo_crypto::account::Account::derive(
+            &master(),
+            u32::MAX,
+        ))
+        .expect("the test stores the last account");
+    drop(written);
+
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert_eq!(view.accounts.len(), 2, "{view:?}");
+    let refusal = refusal(h.call(Command::Add));
+    assert!(
+        refusal
+            .text
+            .contains("account index: 4294967295 is outside 0..=4294967295"),
+        "the library's words for an index with no successor: {}",
+        refusal.text
+    );
+    // Nothing was written twice: the store holds what it held.
+    let again = opened(h.call(Command::Refresh));
+    assert_eq!(again.accounts.len(), 2, "{again:?}");
+}
+
+#[test]
+fn a_review_says_what_the_chain_answers_and_leaves_awaiting_accounts_awaiting() {
+    let scratch = Scratch::new("add-review");
+    let (mut h, _) = funded(&scratch);
+    let added = match h.call(Command::Add) {
+        Reply::Added { account, .. } => account,
+        other => panic!("expected the added account, got {other:?}"),
+    };
+
+    // The recovery review reconciles every account and reports each, whatever
+    // its state: the library's page for the awaiting account is the raw
+    // "account not found" walk, word for word.
+    match h.call(Command::Review) {
+        Reply::Reviewed(reports) => {
+            let report = reports
+                .iter()
+                .find(|r| r.account == added)
+                .expect("the awaiting account's report");
+            assert!(
+                matches!(
+                    &report.state,
+                    AccountState::Diverged {
+                        kind: DivergenceKind::NotFound,
+                        ..
+                    }
+                ),
+                "{:?}",
+                report.state
+            );
+            assert!(report.text.contains("account not found"), "{}", report.text);
+        }
+        other => panic!("expected the review, got {other:?}"),
+    }
+
+    // But the wallet's row is what the library's partition made it: the
+    // review does not turn a prepared account into a divergence. Asking the
+    // worker for its view (the same node, so nothing detaches) shows the
+    // rows as they now stand.
+    match h.call(Command::SetNode { url: NODE.into() }) {
+        Reply::NodeSet {
+            view: Some(view), ..
+        } => {
+            let row = view
+                .accounts
+                .iter()
+                .find(|r| r.id == added)
+                .expect("the awaiting account's row");
+            assert_eq!(
+                row.state,
+                AccountState::AwaitingBalance { position: Some(1) },
+                "{view:?}"
+            );
+        }
+        other => panic!("expected the store's view, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_funded_add_becomes_an_ordinary_account_at_the_next_refresh() {
+    let scratch = Scratch::new("add-funded");
+    let (mut h, _) = funded(&scratch);
+    let added = match h.call(Command::Add) {
+        Reply::Added { account, .. } => account,
+        other => panic!("expected the added account, got {other:?}"),
+    };
+
+    // The account is paid at the address the reply gave, and the next
+    // reconciliation that shows it makes it ordinary: nothing is flipped.
+    h.chain.hold(tag(1), address(1, 0), 4_000);
+    let view = opened(h.call(Command::Refresh));
+    let row = view
+        .accounts
+        .iter()
+        .find(|r| r.id == added)
+        .expect("the funded account's row");
+    assert_eq!(
+        row.state,
+        AccountState::InSync { balance: 4_000 },
+        "{view:?}"
+    );
+    assert!(row.spendable, "{view:?}");
+    assert_eq!(view.total(), Total::Whole(u128::from(FUNDS) + 4_000));
+}
+
+#[test]
+fn a_cancel_stops_the_adds_reopen_and_the_add_still_stands() {
+    let scratch = Scratch::new("add-cancel");
+    let (mut h, _) = funded(&scratch);
+
+    // The add itself asks no node and writes at once; the wallet's reopen
+    // after it is what a cancel can stop. It answers with the store as it
+    // then is, and the account is in it either way.
+    let gate = h.chain.close_gate();
+    let id = h.handle.send(Command::Add).expect("worker running");
+    assert_eq!(h.wait_busy(id), Activity::AskingNode);
+    h.handle.cancel();
+    gate.open();
+    match h.wait_for(id) {
+        Reply::Added {
+            account_index,
+            opened: Ok(view),
+            ..
+        } => {
+            assert_eq!(account_index, 1);
+            assert!(!view.opened, "{view:?}");
+            assert!(
+                view.notice
+                    .as_deref()
+                    .is_some_and(|n| n.contains("cancelled")),
+                "{:?}",
+                view.notice
+            );
+        }
+        other => panic!("expected the add with the store read back, got {other:?}"),
+    }
+
+    // A refresh opens the wallet, and the prepared account's row is there.
+    let view = opened(h.call(Command::Refresh));
+    let row = view
+        .accounts
+        .iter()
+        .find(|r| r.id == AccountId::from_tag(tag(1)))
+        .expect("the added account survived the stopped reopen");
+    assert_eq!(
+        row.state,
+        AccountState::AwaitingBalance { position: Some(1) }
+    );
+}
+
+#[test]
+fn an_add_needs_the_master_seed_to_derive_from() {
+    let scratch = Scratch::new("add-nomaster");
+    let dir = scratch.store();
+    // A store holding only an SDK account: its keys are its own, and no
+    // master seed is held, so there is nothing to derive the next account
+    // from. `import` is the route for key material made elsewhere.
+    let mut written = Keystore::create(
+        &dir,
+        &Init {
+            password: PASSWORD.as_bytes(),
+            salt: [7; SALT_LEN],
+            nonce_seed: [5; NONCE_SEED_LEN],
+            kdf: Kdf::RECOMMENDED,
+        },
+    )
+    .expect("the test writes the store");
+    written
+        .add(mochimo_crypto::account::Account::import_sdk(Secret::new(
+            [0x33; 32],
+        )))
+        .expect("the test stores the sdk account");
+    drop(written);
+
+    // The wallet opens with the account awaiting balance: an empty account
+    // never blocks startup, whatever its kind.
+    let mut h = Harness::with_node();
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert!(view.opened, "{view:?}");
+    assert!(matches!(
+        view.accounts[0].state,
+        AccountState::AwaitingBalance { position: None }
+    ));
+
+    let refusal = refusal(h.call(Command::Add));
+    assert!(
+        refusal.text.contains("holds no master seed"),
+        "the library's words for a store nothing can be derived from: {}",
+        refusal.text
+    );
+}
+
 // --------------------------------------------------------------- lifecycle
 
 #[test]
@@ -2215,6 +2670,7 @@ fn status_reports_an_account_without_refusing() {
             spendable,
             text,
             settled,
+            ..
         } => {
             assert_eq!(account, account0());
             assert!(!text.is_empty());
@@ -3287,10 +3743,12 @@ fn set_aside_and_landed(scratch: &Scratch) -> (Harness, PlanView, Vec<(PathBuf, 
 }
 
 #[test]
-fn an_account_set_aside_at_open_settles_on_a_check_and_rejoins_on_refresh() {
-    // A set-aside account settles once a read shows it
-    // landed, with no Settle pressed. A check that settles it leaves it
-    // aside, and the refresh after it opens the wallet with it.
+fn an_account_set_aside_at_open_settles_and_rejoins_on_a_check() {
+    // A set-aside account rejoins once a read shows it at all, landed or
+    // not: the check that finds it reopens the wallet, and the opening
+    // settles the landed spend. The answer says what the reopened row says,
+    // the settlement rides in the carried view, and no refresh is needed
+    // before the account can spend.
     let scratch = Scratch::new("settle-set-aside-check");
     let dir = scratch.store();
     let (mut h, plan, before) = set_aside_and_landed(&scratch);
@@ -3300,38 +3758,42 @@ fn an_account_set_aside_at_open_settles_on_a_check_and_rejoins_on_refresh() {
         scan_to: None,
     }) {
         Reply::Status {
-            account,
             state,
             spendable,
-            text,
             settled,
+            view,
+            ..
         } => {
             assert_eq!(
                 state,
                 AccountState::InSync {
                     balance: plan.change_total
                 },
-                "{text}"
+                "{state:?}"
             );
-            assert!(!spendable, "set aside until the wallet opens again");
-            assert!(text.contains("settled:"), "{text}");
-            assert_eq!(settled, Some(SettledAccount { account, text }));
+            assert!(spendable, "the check made the account rejoin: {state:?}");
+            assert_eq!(
+                settled, None,
+                "the settle the reopen made rides in the view"
+            );
+            let view =
+                view.expect("the check that made the account rejoin carries the reopened store");
+            assert_eq!(settled_ids(&view), vec![account1], "{view:?}");
+            let row = row_of(&view, account1);
+            assert_eq!(
+                row.state,
+                AccountState::InSync {
+                    balance: plan.change_total
+                },
+                "{row:?}"
+            );
+            assert!(row.spendable, "{row:?}");
         }
         other => panic!("expected a status, got {other:?}"),
     }
     assert_ne!(store_files(&dir), before, "the settle is written");
 
-    // The refresh opens the wallet again with the account, and it spends.
-    let view = opened(h.call(Command::Refresh));
-    let row = row_of(&view, account1);
-    assert_eq!(
-        row.state,
-        AccountState::InSync {
-            balance: plan.change_total
-        }
-    );
-    assert!(row.spendable, "{row:?}");
-    assert!(view.settled.is_empty(), "settled already, by the check");
+    // The account is the wallet's to spend from, with no refresh.
     let _ = planned(h.call(Command::PlanSend {
         spend: SpendRequest {
             from: account1,
@@ -4277,7 +4739,13 @@ fn the_idle_period_stops_a_walk_to_a_far_index_and_locks() {
         Reply::NodeSet { .. }
     ));
     let view = opened(h.create_from_phrase(&scratch.store()));
-    assert!(!view.opened, "nothing is on the ledger yet: {view:?}");
+    // The account is stored before it is funded, and that never blocks
+    // startup.
+    assert!(view.opened, "{view:?}");
+    assert_eq!(
+        view.accounts[0].state,
+        AccountState::AwaitingBalance { position: Some(0) }
+    );
 
     // The node holds the account under its own tag at a key none of its
     // positions derives (another account's), so the search runs to the

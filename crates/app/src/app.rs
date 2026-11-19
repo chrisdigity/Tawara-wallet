@@ -100,13 +100,18 @@ fn balance_turn(
 pub const EXPLORER_EVERY: Duration = Duration::from_secs(30);
 
 /// The accounts an answer reads afresh (see [`Reads`]): a check or a poll
-/// reads its account, a send the account it spent from (the read after the
+/// reads its account -- or every account, when the check made an account the
+/// wallet had set aside rejoin and so reopened the store, as the carried
+/// view says. A send reads the account it spent from (the read after the
 /// sign), a settle the account it settled, and an opened or refreshed store
 /// every account, as a recovery review does too, since it reconciles every
 /// account and updates each row. Any other answer reads nothing, and the rows
 /// it carries are the store as it was.
 fn reads_of(purpose: Purpose, reply: &Reply) -> Reads {
     match (purpose, reply) {
+        (_, Reply::Status {
+            view: Some(_), ..
+        }) => Reads::Every,
         (_, Reply::Status { account, .. }) => Reads::One(*account),
         (_, Reply::Sent(sent)) => Reads::One(sent.from),
         (Purpose::Settle(account), Reply::Settled { .. }) => Reads::One(account),
@@ -121,7 +126,8 @@ fn reads_of(purpose: Purpose, reply: &Reply) -> Reads {
             | Reply::Unlocked(_)
             | Reply::Created { opened: Ok(_), .. }
             | Reply::Reconciled { opened: Ok(_), .. }
-            | Reply::Restored { opened: Ok(_), .. },
+            | Reply::Restored { opened: Ok(_), .. }
+            | Reply::Added { opened: Ok(_), .. },
         ) => Reads::Every,
         // A recovery review reconciles every account the store holds, and
         // updates each row from what it found.
@@ -135,12 +141,17 @@ fn reads_of(purpose: Purpose, reply: &Reply) -> Reads {
 /// reply that opens or reads the wallet can carry them: a refresh, an unlock,
 /// the read after a send or after a saved copy is written, and the reopen after
 /// a restore or an advance. A check's or a poll's own settlement is
-/// `Reply::Status::settled`, which the check's answer shows itself.
+/// `Reply::Status::settled`, which the check's answer shows itself; a check
+/// that made an account rejoin carries the reopened store's view, whose
+/// `settled` counts as any view's does.
 fn settled_in(reply: &Reply) -> Vec<SettledAccount> {
     let view = match reply {
         Reply::Wallet(view) | Reply::Unlocked(view) | Reply::Settled { view, .. } => Some(view),
         Reply::Sent(sent) => Some(&sent.view),
         Reply::Resubmitted { view, .. } => Some(view),
+        Reply::Status {
+            view: Some(view), ..
+        } => Some(view),
         Reply::Created {
             opened: Ok(view), ..
         }
@@ -148,6 +159,9 @@ fn settled_in(reply: &Reply) -> Vec<SettledAccount> {
             opened: Ok(view), ..
         }
         | Reply::Restored {
+            opened: Ok(view), ..
+        }
+        | Reply::Added {
             opened: Ok(view), ..
         } => Some(view),
         Reply::NodeSet { view, .. } | Reply::NodeCleared { view } => view.as_ref(),
@@ -952,6 +966,9 @@ enum Purpose {
     Receive,
     Discover,
     Restore,
+    /// The Add account page's one-click add: the next account, stored before
+    /// it is funded. One at a time, like every command the screen waits on.
+    Add,
     PlanSend,
     ConfirmSend,
     DiscardPlan,
@@ -1029,6 +1046,7 @@ impl Purpose {
                 | Purpose::Refresh
                 | Purpose::Discover
                 | Purpose::Restore
+                | Purpose::Add
                 | Purpose::PlanSend
                 | Purpose::ConfirmSend
                 | Purpose::PlanStake
@@ -1051,6 +1069,7 @@ impl Purpose {
             Purpose::Receive
                 | Purpose::Discover
                 | Purpose::Restore
+                | Purpose::Add
                 | Purpose::PlanSend
                 | Purpose::ConfirmSend
                 | Purpose::DiscardPlan
@@ -1391,7 +1410,7 @@ impl Model {
             return;
         };
         for row in &wallet.accounts {
-            let Some(now) = row.state.balance().or(row.is_new().then_some(0)) else {
+            let Some(now) = row.state.balance() else {
                 continue;
             };
             if let Some(before) = self.known_balances.insert(row.id, now)
@@ -1412,8 +1431,8 @@ impl Model {
     }
 
     /// Whether `row`'s balance is among those checked in turn: one in
-    /// sync, new or emptied, or not read for want of an answer, unless the
-    /// minute's poll asks about it.
+    /// sync, awaiting balance or emptied, or not read for want of an answer,
+    /// unless the minute's poll asks about it.
     pub(crate) fn balance_watched(&self, row: &tawara_wallet_core::view::AccountRow) -> bool {
         use tawara_wallet_core::view::{AccountState, DivergenceKind};
         !self.watch.asks(row.id, &row.state)
@@ -1421,6 +1440,7 @@ impl Model {
                 || matches!(
                     row.state,
                     AccountState::InSync { .. }
+                        | AccountState::AwaitingBalance { .. }
                         | AccountState::NotReconciled
                         | AccountState::Diverged {
                             kind: DivergenceKind::NotFound | DivergenceKind::Unreachable,
@@ -5634,6 +5654,84 @@ mod tests {
     }
 
     #[test]
+    fn an_add_returns_to_the_wallet_tab_where_the_row_is() {
+        let mut app = on_wallet(Page::AddAccount(AddAccountPage::default()));
+        // The wallet as the add's reopen carries it: the prepared account's
+        // row is simply there.
+        let mut view = tawara_wallet_core::sample::new_view();
+        let mut row = view.accounts[0].clone();
+        row.id = tawara_wallet_core::view::AccountId::from_tag([0x22; 20]);
+        row.state = tawara_wallet_core::view::AccountState::AwaitingBalance { position: Some(1) };
+        row.number = Some(1);
+        view.accounts.push(row);
+        let _ = app.on_reply(
+            Purpose::Add,
+            Reply::Added {
+                account_index: 1,
+                account: tawara_wallet_core::view::AccountId::from_tag([0x22; 20]),
+                destination: Some("a destination".to_owned()),
+                opened: Ok(view.clone()),
+            },
+        );
+        assert_eq!(app.model.wallet.as_ref(), Some(&view));
+        assert!(
+            matches!(wallet_page(&app).page, Page::Dashboard),
+            "straight back to the wallet tab: {:?}",
+            app.model.screen
+        );
+        assert_eq!(wallet_page(&app).error, None);
+    }
+
+    #[test]
+    fn an_add_whose_wallet_would_not_reopen_says_so_where_it_was_asked_for() {
+        let mut app = on_wallet(Page::AddAccount(AddAccountPage::default()));
+        // The add stands: the account is in the store. The reopen's refusal
+        // is shown on the page it was asked from.
+        let _ = app.on_reply(
+            Purpose::Add,
+            Reply::Added {
+                account_index: 1,
+                account: tawara_wallet_core::view::AccountId::from_tag([0x22; 20]),
+                destination: Some("a destination".to_owned()),
+                opened: Err(Refusal {
+                    kind: tawara_wallet_core::RefusalKind::Library,
+                    text: "the wallet would not start".to_owned(),
+                }),
+            },
+        );
+        assert!(
+            matches!(wallet_page(&app).page, Page::AddAccount(_)),
+            "{:?}",
+            app.model.screen
+        );
+        assert_eq!(
+            wallet_page(&app).error.as_deref(),
+            Some("the wallet would not start")
+        );
+    }
+
+    #[test]
+    fn an_add_refused_inline_names_what_happened_and_the_page_stays() {
+        let mut app = on_wallet(Page::AddAccount(AddAccountPage::default()));
+        let _ = app.on_reply(
+            Purpose::Add,
+            Reply::Refused(Refusal {
+                kind: tawara_wallet_core::RefusalKind::Library,
+                text: "account 1 is already in this store".to_owned(),
+            }),
+        );
+        assert!(
+            matches!(wallet_page(&app).page, Page::AddAccount(_)),
+            "{:?}",
+            app.model.screen
+        );
+        assert_eq!(
+            wallet_page(&app).error.as_deref(),
+            Some("account 1 is already in this store")
+        );
+    }
+
+    #[test]
     fn an_account_the_chain_shows_ahead_is_resynced_once_for_each_index() {
         let scratch = Scratch::new("resync");
         let (mut app, _events) = app(&scratch);
@@ -6555,6 +6653,7 @@ mod tests {
                     account: first.from,
                     text: "settled: the library's page".to_owned(),
                 }),
+                view: None,
             },
         );
         let mut next = tawara_wallet_core::sample::sent_view();
@@ -6728,6 +6827,7 @@ mod tests {
             spendable: true,
             text: "in sync".to_owned(),
             settled: None,
+            view: None,
         }
     }
 
@@ -7447,6 +7547,59 @@ mod tests {
             reads_of(Purpose::Review, &Reply::Reviewed(reports)),
             Reads::Every
         );
+    }
+
+    #[test]
+    fn a_check_that_made_an_account_rejoin_reads_every_account() {
+        // view::Reads: a check whose reply carries the reopened store has
+        // read every account again, however the check was asked for. One
+        // without it reads its account alone.
+        let view = tawara_wallet_core::sample::wallet_view();
+        let rejoined = Reply::Status {
+            account: tawara_wallet_core::view::AccountId::from_tag([1; 20]),
+            state: tawara_wallet_core::view::AccountState::InSync { balance: 5 },
+            spendable: true,
+            text: String::new(),
+            settled: None,
+            view: Some(view),
+        };
+        for purpose in [Purpose::Status, Purpose::Balance, Purpose::Poll] {
+            assert_eq!(reads_of(purpose, &rejoined), Reads::Every, "{purpose:?}");
+        }
+        let plain = Reply::Status {
+            account: tawara_wallet_core::view::AccountId::from_tag([1; 20]),
+            state: tawara_wallet_core::view::AccountState::InSync { balance: 5 },
+            spendable: true,
+            text: String::new(),
+            settled: None,
+            view: None,
+        };
+        assert_eq!(
+            reads_of(Purpose::Balance, &plain),
+            Reads::One(tawara_wallet_core::view::AccountId::from_tag([1; 20]))
+        );
+    }
+
+    #[test]
+    fn a_check_that_carries_the_reopened_store_shows_the_settlement_it_made() {
+        // settled_in: the settlement the reopen made rides in the carried
+        // view, as any view's do, though the reply's own `settled` is empty.
+        let account = tawara_wallet_core::view::AccountId::from_tag([1; 20]);
+        let settled = vec![SettledAccount {
+            account,
+            text: "settled: the library's page".to_owned(),
+        }];
+        let mut view = tawara_wallet_core::sample::wallet_view();
+        view.settled = settled.clone();
+        let reply = Reply::Status {
+            account,
+            state: tawara_wallet_core::view::AccountState::InSync { balance: 5 },
+            spendable: true,
+            text: String::new(),
+            settled: None,
+            view: Some(view),
+        };
+        assert_eq!(settled_in(&reply), settled);
     }
 
     #[test]
@@ -8955,6 +9108,7 @@ mod tests {
                     spendable,
                     text: "checked".to_owned(),
                     settled: None,
+                    view: None,
                 },
             );
             app.model.wallet.as_ref().unwrap().accounts[n].clone()
@@ -9395,6 +9549,7 @@ mod tests {
                 spendable: false,
                 text: "found".to_owned(),
                 settled: None,
+                view: None,
             },
         );
         assert!(matches!(&wallet_page(&app).page,
@@ -10132,6 +10287,7 @@ mod tests {
                     spendable: false,
                     text: "checked".to_owned(),
                     settled: None,
+                    view: None,
                 },
             );
         };
@@ -10442,12 +10598,52 @@ mod tests {
                 spendable: true,
                 text: "in sync".to_owned(),
                 settled: None,
+                view: None,
             },
         );
         assert!(!checking(&app), "the answer replaces Checking");
         assert_eq!(
             app.model.wallet.as_ref().unwrap().accounts[0].state,
             AccountState::InSync { balance: 7 }
+        );
+    }
+
+    #[test]
+    fn a_balance_check_that_made_an_account_rejoin_takes_the_reopened_store() {
+        use tawara_wallet_core::view::AccountState;
+        let mut app = on_wallet(Page::Dashboard);
+        app.model.width = 1440.0;
+        let account = app.model.wallet.as_ref().unwrap().accounts[0].id;
+
+        // The check found the account funded and reopened the store: the
+        // carried view is the wallet now, and the settlement the reopen made
+        // shows from it, though the reply's own `settled` is empty.
+        let mut view = tawara_wallet_core::sample::wallet_view();
+        view.accounts[0].state = AccountState::InSync { balance: 9 };
+        view.settled = vec![SettledAccount {
+            account,
+            text: "settled: the library's page".to_owned(),
+        }];
+        let _ = app.on_reply(
+            Purpose::Balance,
+            Reply::Status {
+                account,
+                state: AccountState::InSync { balance: 9 },
+                spendable: true,
+                text: String::new(),
+                settled: None,
+                view: Some(view),
+            },
+        );
+        assert_eq!(
+            app.model.wallet.as_ref().unwrap().accounts[0].state,
+            AccountState::InSync { balance: 9 },
+            "every row is the reopen's"
+        );
+        assert_eq!(
+            app.model.settled_waiting.get(&account).map(String::as_str),
+            Some("settled: the library's page"),
+            "the reopen's settlement shows, from the carried view"
         );
     }
 
@@ -10520,6 +10716,7 @@ mod tests {
                 spendable: true,
                 text: "in sync".to_owned(),
                 settled: None,
+                view: None,
             },
         );
         assert!(!polled(&app), "a settled account is not polled");
@@ -10757,6 +10954,7 @@ mod tests {
                     spendable: false,
                     text: "checked".to_owned(),
                     settled,
+                    view: None,
                 },
             );
         };
@@ -10885,6 +11083,7 @@ mod tests {
                     spendable: false,
                     text: "checked".to_owned(),
                     settled: None,
+                    view: None,
                 },
             );
         };
@@ -10971,6 +11170,7 @@ mod tests {
                     spendable: false,
                     text: "checked".to_owned(),
                     settled,
+                    view: None,
                 },
             );
         };
@@ -11061,6 +11261,7 @@ mod tests {
                     spendable: false,
                     text: "checked".to_owned(),
                     settled: None,
+                    view: None,
                 },
             );
         };
@@ -11119,6 +11320,7 @@ mod tests {
                     spendable: true,
                     text: text.to_owned(),
                     settled,
+                    view: None,
                 },
             )
         };

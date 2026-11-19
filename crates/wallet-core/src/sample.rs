@@ -172,30 +172,24 @@ pub fn landed_view() -> WalletView {
     view
 }
 
-/// A wallet just made, its one account never paid: the node answers
-/// "account not found" for it, which is what a new account is.
+/// A wallet just made, its one account stored before it is funded: the
+/// library partitioned it as awaiting balance at open, and there is no
+/// notice — an account the chain has not answered for never blocks startup.
 #[must_use]
 pub fn new_view() -> WalletView {
-    let unfound = Divergence::TagUnresolved {
-        tag: tag(1),
-        local: WotsIndex::ZERO,
-    };
     WalletView {
         dir: PathBuf::from("/home/you/.local/share/tawara/keystore"),
         accounts: vec![AccountRow {
             id: AccountId::from_tag(tag(1)),
             kind: AccountKind::Derived,
             index: 0,
-            state: AccountState::from_divergence(&unfound),
+            state: AccountState::AwaitingBalance { position: Some(0) },
             spendable: false,
             number: Some(0),
             reserved: false,
         }],
         opened: true,
-        notice: crate::text::standing_notice(&[unfound]).map(|text| Notice {
-            kind: NoticeKind::NotWhole,
-            text,
-        }),
+        notice: None,
         settled: Vec::new(),
     }
 }

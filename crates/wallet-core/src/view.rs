@@ -156,6 +156,18 @@ pub enum AccountState {
         /// (`recon::resubmit_reverted_settle`).
         reverted_settle: bool,
     },
+    /// The account is stored before it is funded: the library partitioned
+    /// it as awaiting balance when the wallet opened, from an ordinary
+    /// record at key position 0 with no reservation and no retained settle,
+    /// for which the chain explicitly answered "account not found". It
+    /// counts as holding nothing until it is first paid, and the first
+    /// reconciliation that shows it makes it an ordinary account — nothing
+    /// is written and nothing is flipped. `position` is the account's place
+    /// in the wallet's index chain, as the store's own view carries it
+    /// (`AccountView::account_index`): `Some(0)` is the wallet's original
+    /// account, a later one a prepared destination, and `None` an account
+    /// in no index chain (an imported one).
+    AwaitingBalance { position: Option<u32> },
     /// Nothing has asked a node about it: no node is chosen.
     NotReconciled,
 }
@@ -202,13 +214,15 @@ impl AccountState {
         }
     }
 
-    /// The balance last observed, when one was.
+    /// The balance last observed, when one was. An awaiting account has
+    /// none yet: it counts as zero, never as unknown.
     #[must_use]
     pub fn balance(&self) -> Option<u64> {
         match self {
             AccountState::InSync { balance }
             | AccountState::SpendOutstanding { balance, .. }
             | AccountState::SpendLanded { balance, .. } => Some(*balance),
+            AccountState::AwaitingBalance { .. } => Some(0),
             AccountState::Diverged { .. } | AccountState::NotReconciled => None,
         }
     }
@@ -251,6 +265,7 @@ impl AccountState {
                 ..
             } => Some(true),
             AccountState::InSync { .. }
+            | AccountState::AwaitingBalance { .. }
             | AccountState::Diverged {
                 kind:
                     DivergenceKind::Ahead { .. }
@@ -280,6 +295,7 @@ impl AccountState {
             AccountState::SpendOutstanding { spent_index, .. }
             | AccountState::SpendLanded { spent_index, .. } => Some(*spent_index),
             AccountState::InSync { .. }
+            | AccountState::AwaitingBalance { .. }
             | AccountState::Diverged { .. }
             | AccountState::NotReconciled => None,
         }
@@ -655,26 +671,6 @@ pub struct AccountRow {
 }
 
 impl AccountRow {
-    /// Whether this is a new account: the node answered "account not found",
-    /// the store has never signed with it (its key index is still the first)
-    /// and holds no reservation for it. That is what an account looks like
-    /// until it is first paid, so the interface says "New Account" and counts
-    /// it as holding nothing rather than reporting it as paused. An account
-    /// the store has signed from is never new: not found, it may be emptied,
-    /// or the node may be wrong.
-    #[must_use]
-    pub fn is_new(&self) -> bool {
-        self.index == 0
-            && !self.reserved
-            && matches!(
-                self.state,
-                AccountState::Diverged {
-                    kind: DivergenceKind::NotFound,
-                    ..
-                }
-            )
-    }
-
     /// The row as a read left it: its state, and whether a reservation is
     /// held when the state says (see [`AccountState::reservation_held`]). A
     /// state that does not say leaves `reserved` as the last word was.
@@ -734,8 +730,8 @@ pub enum Total {
     Partial { known: u128, unknown: usize },
     /// No account's balance is known.
     Unknown,
-    /// Every account is new ([`AccountRow::is_new`]): the wallet has not
-    /// yet received any coins.
+    /// Every account is awaiting balance ([`AccountState::AwaitingBalance`]):
+    /// the wallet has not yet received any coins.
     NothingReceived,
 }
 
@@ -745,16 +741,21 @@ impl WalletView {
     pub fn total(&self) -> Total {
         let mut known = 0u128;
         let mut unknown = 0;
-        let mut new = 0;
+        let mut awaiting = 0;
         for account in &self.accounts {
+            // An awaiting account holds nothing yet: counted as zero beside
+            // others, and a wallet of awaiting accounts alone has received
+            // nothing.
+            if matches!(account.state, AccountState::AwaitingBalance { .. }) {
+                awaiting += 1;
+                continue;
+            }
             match account.state.balance() {
                 Some(balance) => known += u128::from(balance),
-                // A new account holds nothing yet.
-                None if account.is_new() => new += 1,
                 None => unknown += 1,
             }
         }
-        if new > 0 && new == self.accounts.len() {
+        if awaiting > 0 && awaiting == self.accounts.len() {
             Total::NothingReceived
         } else if unknown == 0 {
             Total::Whole(known)
@@ -832,8 +833,18 @@ mod tests {
         none.accounts.retain(|a| a.state.balance().is_none());
         assert_eq!(none.total(), Total::Unknown);
 
-        // A new account holds nothing yet: counted as zero beside
-        // others, and a wallet of new accounts alone has received nothing.
+        // An awaiting account holds nothing yet: counted as zero beside
+        // others, and a wallet of awaiting accounts alone has received
+        // nothing.
+        let awaiting = || AccountState::AwaitingBalance { position: Some(1) };
+        let mut fresh = whole.clone();
+        fresh.accounts.push(row(awaiting()));
+        assert_eq!(fresh.total(), Total::Whole(u128::from(u64::MAX) + 5));
+        let mut empty = view.clone();
+        empty.accounts = vec![row(awaiting()), row(awaiting())];
+        assert_eq!(empty.total(), Total::NothingReceived);
+        // Not found after the store signed from it, or with a reservation:
+        // a divergence, and still unknown.
         let unfound = || AccountState::Diverged {
             kind: DivergenceKind::NotFound,
             report: String::new(),
@@ -841,21 +852,10 @@ mod tests {
             rollback_to: None,
             reverted_settle: false,
         };
-        let mut fresh = whole.clone();
-        fresh.accounts.push(row(unfound()));
-        assert!(fresh.accounts[2].is_new());
-        assert_eq!(fresh.total(), Total::Whole(u128::from(u64::MAX) + 5));
-        let mut empty = view.clone();
-        empty.accounts = vec![row(unfound()), row(unfound())];
-        assert_eq!(empty.total(), Total::NothingReceived);
-        // Not found after the store signed from it, or with a reservation:
-        // not new, and still unknown.
         let mut spent = row(unfound());
         spent.index = 3;
-        assert!(!spent.is_new());
         let mut held = row(unfound());
         held.reserved = true;
-        assert!(!held.is_new());
         empty.accounts = vec![spent, held];
         assert_eq!(empty.total(), Total::Unknown);
     }

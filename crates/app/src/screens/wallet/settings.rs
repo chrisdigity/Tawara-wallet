@@ -64,7 +64,12 @@ pub(super) fn on_ledger(account: &AccountRow) -> Option<u32> {
             kind: DivergenceKind::Behind { gap },
             ..
         } => account.index.checked_sub(*gap),
-        AccountState::Diverged { .. } | AccountState::NotReconciled => None,
+        // The chain answers nothing for an account awaiting balance, and
+        // has been asked nothing about one not reconciled; a divergence
+        // the search could not place names no index either.
+        AccountState::AwaitingBalance { .. }
+        | AccountState::NotReconciled
+        | AccountState::Diverged { .. } => None,
     }
 }
 

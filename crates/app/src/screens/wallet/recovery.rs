@@ -17,6 +17,7 @@
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length};
 use tawara_wallet_core::AccountReport;
+use tawara_wallet_core::view::AccountState;
 
 use super::{action, frame, kind, name, report, row_of, state_status, status};
 use crate::app::{
@@ -102,7 +103,9 @@ fn account<'a>(
 ) -> Element<'a, Message> {
     let compact = model.compact();
     let (word, ink) = match row_of(model, a.account) {
-        Some(row) if row.is_new() => status(row),
+        // An account awaiting balance reads as the normal state it is, from
+        // its row, whatever the raw walk reported.
+        Some(row) if matches!(row.state, AccountState::AwaitingBalance { .. }) => status(row),
         _ => state_status(&a.state),
     };
     let kind_word = row_of(model, a.account).map_or_else(String::new, kind);

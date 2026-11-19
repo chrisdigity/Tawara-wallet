@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Adequate Systems HK Limited
 // Licensed under the Mochimo Cryptocurrency Engine License Agreement 1.0; see LICENSE.md.
 
-//! Add an account: a sweep of the derived accounts this store's seed makes,
-//! what the chain holds for each, and adding the ones it holds that the store
-//! does not. The library adds a derived account only where the chain already
-//! shows it, so a new one is paid first, at the destination the sweep shows
-//! for it, and added after.
+//! Add an account: one click stores the next account in this wallet's index
+//! chain before it is funded — the library's own add, which needs no node
+//! and no balance — and account discovery, recovery-only: a sweep of the
+//! derived accounts this store's seed makes, and adding the ones the chain
+//! holds that the store does not.
 
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use tawara_wallet_core::Discovered;
 
-use super::{action, copy, frame, report, short};
+use super::{action, frame, report, short};
 use crate::app::{AddAccountPage, AutoAdd, Message, Model, ReportKey, WalletMsg, WalletPage};
 use crate::icon::Icon;
 use crate::theme::{self, color, radius, space as sp};
@@ -25,6 +25,81 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let idle = model.busy.is_none();
     let compact = model.compact();
+    // One add at a time: the page waits on the add it sent, so the button
+    // stands down until it answers.
+    let add = ui::button_with(
+        "Add account",
+        theme::Button::Primary,
+        Size::Medium,
+        Some(Icon::Plus),
+        idle.then(|| Message::from(WalletMsg::AddNextAccount)),
+    );
+    let mut body = vec![
+        ui::card_for(
+            compact,
+            column![
+                ui::section_label("Add the next account"),
+                t(
+                    "Adds the next account in this wallet's index chain right away. It is stored \
+                     before it has any balance and shows as an empty account until it first \
+                     receives coins; sending funds to its address is all the activation it needs.",
+                    ty::BODY_SMALL,
+                    color::TEXT_SECONDARY,
+                ),
+                add,
+            ]
+            .spacing(sp::S16),
+        )
+        .into(),
+    ];
+    if let Some(summary) = a.auto.as_ref().and_then(auto_summary) {
+        body.insert(0, summary);
+    }
+    body.push(discovery(a, idle, compact));
+    if let Some((ok, text)) = &a.added {
+        body.push(report::show_in(
+            compact,
+            page,
+            ReportKey::Added,
+            report::added(*ok, text),
+        ));
+    }
+    if let Some((text, rows)) = &a.found {
+        let list = if compact {
+            found_stacked(model, rows)
+        } else {
+            found_table(model, rows)
+        };
+        body.push(
+            ui::card_for(
+                compact,
+                column![ui::section_label("What the chain holds"), list].spacing(sp::S8),
+            )
+            .into(),
+        );
+        body.push(report::show_in(
+            compact,
+            page,
+            ReportKey::Found,
+            report::found(text, rows),
+        ));
+    }
+    frame(
+        model,
+        page,
+        "Add an account",
+        "Add the next account, or find the accounts this keystore's seed derives and add the \
+         ones the chain holds.",
+        Vec::new(),
+        body,
+    )
+}
+
+/// Discovery, recovery-only: a sweep of the derived accounts this store's
+/// seed makes, and adding the ones the chain holds that the store does not.
+/// A new account is not paid into existence here any more — Add account
+/// above stores one before it is funded.
+fn discovery<'a>(a: &'a AddAccountPage, idle: bool, compact: bool) -> Element<'a, Message> {
     let mut to = text_input("", &a.to)
         .font(ty::MONO.font)
         .size(ty::MONO.size)
@@ -76,74 +151,27 @@ pub fn view<'a>(
         .align_y(Alignment::Center)
         .into()
     };
-    let mut body = vec![
-        ui::card_for(
-            compact,
-            column![
-                t(
-                    "Every account this keystore derives from its seed has a place on the chain \
-                     once it is paid. Discover asks the API about the first ones, one request \
-                     each, and writes nothing; an account the chain holds can then be added. To \
-                     start a new one, pay the next account the sweep shows, then discover again \
-                     and add it.",
-                    ty::BODY_SMALL,
-                    color::TEXT_SECONDARY,
-                ),
-                search,
-                ui::helper(format!(
-                    "Up to {}: a request to the API each.",
-                    tawara_wallet_core::DISCOVER_MAX_TO
-                )),
-            ]
-            .spacing(sp::S16),
-        )
-        .into(),
-    ];
-    if let Some(summary) = a.auto.as_ref().and_then(auto_summary) {
-        body.insert(0, summary);
-    }
-    if let Some((ok, text)) = &a.added {
-        body.push(report::show_in(
-            compact,
-            page,
-            ReportKey::Added,
-            report::added(*ok, text),
-        ));
-    }
-    if let Some((text, rows)) = &a.found {
-        // The first derived account nothing holds yet: where a new one
-        // receives.
-        let next = rows
-            .iter()
-            .find(|r| !r.held && r.ledger_balance.is_none())
-            .map(|r| r.account_index);
-        let list = if compact {
-            found_stacked(model, page, rows, next)
-        } else {
-            found_table(model, page, rows, next)
-        };
-        body.push(
-            ui::card_for(
-                compact,
-                column![ui::section_label("What the chain holds"), list].spacing(sp::S8),
-            )
-            .into(),
-        );
-        body.push(report::show_in(
-            compact,
-            page,
-            ReportKey::Found,
-            report::found(text, rows),
-        ));
-    }
-    frame(
-        model,
-        page,
-        "Add an account",
-        "Find the accounts this keystore's seed derives, and add the ones the chain holds.",
-        Vec::new(),
-        body,
+    ui::card_for(
+        compact,
+        column![
+            ui::section_label("Account discovery"),
+            t(
+                "Every account this keystore derives from its seed has a place on the chain once \
+                 it is paid. Discover asks the API about the first ones, one request each, and \
+                 writes nothing; an account the chain holds that this keystore does not can then \
+                 be added — after a restore from the recovery phrase, for one.",
+                ty::BODY_SMALL,
+                color::TEXT_SECONDARY,
+            ),
+            search,
+            ui::helper(format!(
+                "Up to {}: a request to the API each.",
+                tawara_wallet_core::DISCOVER_MAX_TO
+            )),
+        ]
+        .spacing(sp::S16),
     )
+    .into()
 }
 
 /// "account 1", "accounts 1 and 3", "accounts 1, 3 and 4".
@@ -176,8 +204,8 @@ fn auto_summary<'a>(auto: &AutoAdd) -> Option<Element<'a, Message>> {
             Icon::Search,
             "No other accounts found",
             format!(
-                "Accounts 0 to {to} of this recovery phrase hold no other balance. An account \
-                 with no balance can be added here once it has been paid."
+                "Accounts 0 to {to} of this recovery phrase hold no other balance the chain \
+                 could add."
             ),
         )
     } else {
@@ -196,12 +224,7 @@ fn auto_summary<'a>(auto: &AutoAdd) -> Option<Element<'a, Message>> {
 
 /// The found accounts as the desktop's table: a header row, then one row each
 /// with its index, its destination, what the chain holds and what can be done.
-fn found_table<'a>(
-    model: &'a Model,
-    page: &'a WalletPage,
-    rows: &'a [Discovered],
-    next: Option<u32>,
-) -> Element<'a, Message> {
+fn found_table<'a>(model: &'a Model, rows: &'a [Discovered]) -> Element<'a, Message> {
     let mut table = column![
         row![
             head("#", 1),
@@ -233,8 +256,7 @@ fn found_table<'a>(
                 t(ledger(model, found), ty::TABLE_AMOUNT, color::TEXT_PRIMARY)
                     .wrapping(Wrapping::WordOrGlyph)
                     .width(Length::FillPortion(4)),
-                container(found_action(model, page, found, &shown, next))
-                    .width(Length::FillPortion(4)),
+                container(found_action(model, found)).width(Length::FillPortion(4)),
             ]
             .spacing(sp::S12)
             .align_y(Alignment::Center)
@@ -250,12 +272,7 @@ fn found_table<'a>(
 /// The found accounts on a phone: each is
 /// a stacked item, its index, short name and balance on one line, its full
 /// destination under them, and its action at the end.
-fn found_stacked<'a>(
-    model: &'a Model,
-    page: &'a WalletPage,
-    rows: &'a [Discovered],
-    next: Option<u32>,
-) -> Element<'a, Message> {
+fn found_stacked<'a>(model: &'a Model, rows: &'a [Discovered]) -> Element<'a, Message> {
     let mut list = column![].width(Length::Fill);
     for (n, found) in rows.iter().enumerate() {
         let shown = found.id.destination().unwrap_or_else(|| found.id.hex());
@@ -277,7 +294,7 @@ fn found_stacked<'a>(
                 t(shown.clone(), ty::MONO_TINY, color::TEXT_MUTED)
                     .wrapping(Wrapping::WordOrGlyph)
                     .width(Length::Fill),
-                container(found_action(model, page, found, &shown, next))
+                container(found_action(model, found))
                     .width(Length::Fill)
                     .align_x(Alignment::End),
             ]
@@ -293,15 +310,9 @@ fn found_stacked<'a>(
 }
 
 /// What a found account offers: that it is in this store, that it can be
-/// added, that it is the next one to pay here (with its destination to copy),
-/// or nothing.
-fn found_action<'a>(
-    model: &'a Model,
-    page: &'a WalletPage,
-    found: &Discovered,
-    shown: &str,
-    next: Option<u32>,
-) -> Element<'a, Message> {
+/// added, or nothing — an account the chain does not hold is not paid into
+/// existence here; Add account above stores one before it is funded.
+fn found_action<'a>(model: &'a Model, found: &Discovered) -> Element<'a, Message> {
     if found.held {
         t("In this keystore", ty::TABLE_BODY, color::ACCENT).into()
     } else if found.ledger_balance.is_some() {
@@ -313,17 +324,6 @@ fn found_action<'a>(
             Some(Icon::Plus),
             WalletMsg::Add(found.account_index),
         )
-    } else if next == Some(found.account_index) {
-        column![
-            t(
-                "Next account: pay it here",
-                ty::TABLE_BODY,
-                color::TEXT_PRIMARY
-            ),
-            copy(page, shown, "Copy"),
-        ]
-        .spacing(sp::S6)
-        .into()
     } else {
         t("—", ty::TABLE_BODY, color::TEXT_MUTED).into()
     }
@@ -375,6 +375,29 @@ mod tests {
     fn the_phone_discovery_fits_at_360() {
         let model = phone(AddAccountPage::default());
         assert_eq!(fits(crate::screens::view(&model), NARROWEST), Ok(()));
+    }
+
+    #[test]
+    fn the_page_offers_adding_the_next_account_above_discovery() {
+        // The section stands above the sweep, independent of it, and its
+        // explanation says what adding does before the button is clicked.
+        let model = phone(AddAccountPage::default());
+        let texts = crate::harness::texts(crate::screens::view(&model), (NARROWEST, 1200.0))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>();
+        for said in [
+            "add the next account",
+            "add account",
+            "sending funds to its address is all the activation it needs",
+            "account discovery",
+        ] {
+            // Section labels are drawn in capitals; the words are the test.
+            assert!(
+                texts.iter().any(|x| x.to_lowercase().contains(said)),
+                "{said} is not on the page: {texts:?}"
+            );
+        }
     }
 
     #[test]

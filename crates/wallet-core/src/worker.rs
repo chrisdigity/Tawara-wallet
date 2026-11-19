@@ -15,12 +15,14 @@
 //!   store's accounts and destinations can be shown, and the pre-gate
 //!   operations run here (status, the acknowledged advance, restore,
 //!   discovery). This is where a store waits when no node is chosen, when
-//!   the library refused to open the wallet (the node did not answer, none
-//!   of the accounts is on the ledger yet, or every account diverged), and
-//!   when a cancel stopped the wallet opening.
+//!   the library refused to open the wallet (the node did not answer, or
+//!   every account diverged), and when a cancel stopped the wallet opening.
+//!   An account stored before it is funded never keeps a store here: the
+//!   wallet opens with it awaiting balance.
 //! - **Wallet.** `Wallet::open` reconciled every account: the ones the node
 //!   confirmed can spend, the ones it could not explain are set aside and
-//!   refused by name (the library's I4).
+//!   refused by name (the library's I4), and the ones stored before they
+//!   were funded are the awaiting partition, listed calmly.
 //!
 //! # Opening the wallet
 //!
@@ -31,11 +33,10 @@
 //! `Wallet::open`, but a refusal or a cancel hands the store and the client
 //! back, still open and still locked, and the store stays open in the Store
 //! state. Its notice is the library's "WALLET WILL NOT START" page, except
-//! for two refusals that are not a key index out of step and are not shown
-//! as one: a node that did not answer, and a store none of whose accounts
-//! the node holds (a store just created and not yet paid), which gets the
-//! library's "THIS STORE IS NOT WHOLE" notice. Each is read from the
-//! refusal itself; nothing asks the node twice.
+//! for one refusal that is not a key index out of step and is not shown as
+//! one: a node that did not answer. (A store none of whose accounts the
+//! node holds opens as a wallet now, its accounts awaiting balance.) The
+//! refusal is read from the answer itself; nothing asks the node twice.
 //!
 //! # Lifecycle
 //!
@@ -89,11 +90,13 @@
 //! ([`LockReason::ReopenFailed`]), so that unlocking it reads disk again.
 //!
 //! An account the wallet set aside when it opened settles in the same way
-//! once a read shows it landed, as Settle settles it. A check that settles
-//! one leaves it aside, since the library holds the accounts it set aside
-//! until the wallet is opened again; a refresh reopens the wallet, and that
-//! opening settles it. An account the read does not show landed, a diverged
-//! one among them, is left as it is.
+//! once a read shows it landed, as Settle settles it. A plain check that
+//! shows one at all reopens the wallet, and it rejoins; the opening settles
+//! it if it landed. A read with a scan bound (a recovery search) settles a
+//! landed one and leaves it aside, since the library holds the accounts it
+//! set aside until the wallet is opened again; a refresh reopens the
+//! wallet, and that opening settles it. An account the read does not show
+//! landed, a diverged one among them, is left as it is.
 //!
 //! One known case: an automatic settle can hold the lock past the idle
 //! period. The library reconciles the account again with no cancel, and that
@@ -201,8 +204,8 @@ use crate::staking::{
 };
 use crate::text;
 use crate::view::{
-    AccountId, AccountKind, AccountRow, AccountState, Notice, NoticeKind, SettledAccount,
-    WalletView,
+    AccountId, AccountKind, AccountRow, AccountState, DivergenceKind, Notice, NoticeKind,
+    SettledAccount, WalletView,
 };
 
 /// How long the wallet stays unlocked with nothing done, unless the
@@ -507,6 +510,15 @@ struct TakenStore<T: Transport> {
     store: Keystore<Disk>,
     master: Option<Secret<SEED_LEN>>,
     client: MeshClient<T>,
+}
+
+/// An open store taken out of its session for a write that asks no node: the
+/// account is derived from the seed alone, so the add works with the store
+/// open on its own.
+struct TakenStoreOffline {
+    dir: PathBuf,
+    store: Keystore<Disk>,
+    master: Option<Secret<SEED_LEN>>,
 }
 
 /// A store being created: everything `CreateConfirm` needs to write it.
@@ -838,6 +850,16 @@ fn library(e: Error) -> Refusal {
     }
 }
 
+/// The library's page for a store with no master seed to derive from, as
+/// `add` refuses one: an account must be derivable to be added, and
+/// `import` is the route for key material made elsewhere.
+fn no_master() -> Refusal {
+    Refusal {
+        kind: RefusalKind::Library,
+        text: text::page(&[], Outcome::NoMasterSeed),
+    }
+}
+
 fn entropy_refusal(e: EntropyUnavailable) -> Refusal {
     Refusal {
         kind: RefusalKind::Entropy,
@@ -1089,10 +1111,10 @@ fn copy_held(store: &Keystore<Disk>, tag: &Tag, spent_index: u32) -> bool {
 /// page, which explains one, is not shown for them. When every lookup failed
 /// and at least one because the node did not answer, the node is reported
 /// silent and the rows are left unreconciled. When the node answered
-/// "account not found" for every account (a store nobody has paid yet, or
-/// one whose every account was emptied), the notice is the library's "THIS
-/// STORE IS NOT WHOLE", naming each. Anything else is the library's own
-/// "WALLET WILL NOT START" page.
+/// "account not found" for every account (one whose every account was
+/// emptied — a store nobody has paid opens as a wallet now), the notice is
+/// the library's "THIS STORE IS NOT WHOLE", naming each. Anything else is
+/// the library's own "WALLET WILL NOT START" page.
 fn refused_notice(rows: &mut [AccountRow], refusal: StartupRefusal) -> Option<Notice> {
     let lookups_only = refusal.diverged.iter().all(|d| {
         matches!(
@@ -1148,6 +1170,11 @@ fn wallet_rows<T: Transport>(wallet: &Wallet<Disk, T>) -> Result<Vec<AccountRow>
                     let state = AccountState::from_status(status);
                     let spendable = matches!(state, AccountState::InSync { .. });
                     (state, spendable)
+                } else if wallet.is_awaiting_balance(&h.tag) {
+                    // Stored before it is funded: the library's own
+                    // partition. The position-0 address the library derived
+                    // is the one Receive shows.
+                    (awaiting_state(wallet.store(), &h.tag), false)
                 } else if let Some(d) = wallet.divergence_for(&h.tag) {
                     (AccountState::from_divergence(d), false)
                 } else {
@@ -1164,6 +1191,40 @@ fn wallet_rows<T: Transport>(wallet: &Wallet<Disk, T>) -> Result<Vec<AccountRow>
             }
         })
         .collect())
+}
+
+/// The awaiting state for a tag the open wallet holds in its awaiting
+/// partition, joined with the account's place in the wallet's index chain
+/// from the store's read-only view (`AccountView::account_index`).
+fn awaiting_state(store: &Keystore<Disk>, tag: &Tag) -> AccountState {
+    let position = store.view(tag).ok().flatten().and_then(|v| v.account_index);
+    AccountState::AwaitingBalance { position }
+}
+
+/// What a read leaves for an account the open wallet holds as awaiting
+/// balance. "Account not found" is the answer the open already explained as
+/// awaiting balance, and the read says no more than that: the row keeps the
+/// awaiting state the library's partition made it, so a prepared account
+/// never reads as a divergence. Any other reading — the chain now showing
+/// the account, or a real divergence — is what the read says.
+fn awaiting_read<T: Transport>(
+    wallet: &Wallet<Disk, T>,
+    tag: &Tag,
+    state: AccountState,
+) -> AccountState {
+    if wallet.is_awaiting_balance(tag)
+        && matches!(
+            state,
+            AccountState::Diverged {
+                kind: DivergenceKind::NotFound,
+                ..
+            }
+        )
+    {
+        awaiting_state(wallet.store(), tag)
+    } else {
+        state
+    }
 }
 
 /// What an automatic settle did ([`settle_landed`]).
@@ -1561,6 +1622,7 @@ impl<C: Connect> Worker<C> {
                 account_index,
                 scan_to,
             } => self.restore(id, account_index, scan_to),
+            Command::Add => self.add(id),
             Command::Discover { to } => self.discover(id, to),
             Command::NetworkStatus => self.network_status(id),
             Command::Networks => self.networks(id),
@@ -2023,6 +2085,7 @@ impl<C: Connect> Worker<C> {
                 return Reply::Refused(library(Error::Cancelled));
             }
             let reconciled_at_open = w.wallet.accounts().iter().any(|(t, _)| t == tag);
+            let awaiting = w.wallet.is_awaiting_balance(tag);
             let read = match recon::access_for(w.wallet.store(), tag, w.master.as_ref()) {
                 Ok(access) => w.wallet.status_with(
                     tag,
@@ -2038,11 +2101,19 @@ impl<C: Connect> Worker<C> {
             if asked() {
                 return Reply::Refused(library(Error::Cancelled));
             }
-            recovered |= w.wallet.divergence_for(tag).is_some() && read.is_ok();
-            let state = match read {
-                Ok(status) => AccountState::from_status(&status),
-                Err(d) => AccountState::from_divergence(&d),
-            };
+            // An account set aside at open that now reads cleanly rejoins,
+            // and one that was awaiting balance and is now on the chain
+            // becomes an ordinary account: the reopen repartitions, and
+            // the opening settles it if it landed.
+            recovered |= (w.wallet.divergence_for(tag).is_some() || awaiting) && read.is_ok();
+            let state = awaiting_read(
+                &w.wallet,
+                tag,
+                match read {
+                    Ok(status) => AccountState::from_status(&status),
+                    Err(d) => AccountState::from_divergence(&d),
+                },
+            );
             let spendable = reconciled_at_open && matches!(state, AccountState::InSync { .. });
             let landed = matches!(state, AccountState::SpendLanded { .. });
             fresh.push((*tag, state, spendable, landed));
@@ -2667,6 +2738,17 @@ impl<C: Connect> Worker<C> {
             }
             Session::Wallet(w) => (w.wallet.store(), w.wallet.client(), w.master.as_ref()),
         };
+        // Whether the wallet holds this account in a partition it set aside
+        // at open: awaiting balance, or diverged. Such an account that reads
+        // cleanly now rejoins below, as in `refresh_wallet`'s recovered
+        // branch: the library refuses spends from an account it set aside,
+        // and the partition catches up only at an open.
+        let set_aside = match &self.session {
+            Session::Wallet(w) => {
+                w.wallet.is_awaiting_balance(&tag) || w.wallet.divergence_for(&tag).is_some()
+            }
+            _ => false,
+        };
         self.busy(id, Activity::AskingNode);
         // The command line's `status` (`cli::reconcile::account_status`):
         // the same two public calls, with a cancel the person can raise.
@@ -2691,6 +2773,17 @@ impl<C: Connect> Worker<C> {
             Ok(status) => AccountState::from_status(status),
             Err(d) => AccountState::from_divergence(d),
         };
+        // Whether the read shows the account at all (`result` moves into the
+        // command line's classification below): the recovery reopen takes
+        // only a read that does.
+        let read_ok = result.is_ok();
+        // The text stays the library's page, whole; the state the reply and
+        // the row carry is what the library's partition made the account
+        // ([`awaiting_read`]). A read that now shows the account says so,
+        // and it becomes an ordinary one.
+        if let Session::Wallet(w) = &self.session {
+            state = awaiting_read(&w.wallet, &tag, state);
+        }
         // The command line's classification (`cli::status_outcome`): a
         // report about the account is an answer, not a refusal; a tag the
         // store does not hold is refused.
@@ -2699,25 +2792,60 @@ impl<C: Connect> Worker<C> {
             return refused(RefusalKind::Library, text::page(&[], outcome));
         }
         let mut text = text::page(&[], outcome);
+        // The recovery: an account the wallet set aside at open that reads
+        // cleanly now rejoins, as `refresh_wallet`'s recovered branch does it
+        // -- the wallet is opened again, which repartitions and settles the
+        // account if it landed. Only the plain check, balance and poll path
+        // takes it: a read with a scan bound answers a recovery search, whose
+        // flow a reopen would tangle, and its account heals at the next full
+        // refresh.
+        let mut view = None;
+        let mut reopened = false;
+        if set_aside && scan_to.is_none() && read_ok {
+            reopened = true;
+            let Session::Wallet(w) = core::mem::replace(&mut self.session, Session::Locked) else {
+                return Self::not_unlocked();
+            };
+            // The reopen reads every account again, and settles one it finds
+            // landed, a rejoining one among them: the settle below is
+            // skipped, and the settlement it made reaches the interface in
+            // the carried view.
+            let (store, _old) = w.wallet.into_parts();
+            view = self.reopen(id, w.dir, store, w.master).ok();
+        }
         let mut spendable = match &mut self.session {
             Session::Store(s) => {
                 update_row(&mut s.rows, &tag, state.clone(), false, None);
                 false
             }
             Session::Wallet(w) => {
-                let spendable = w.wallet.accounts().iter().any(|(t, _)| *t == tag)
-                    && matches!(state, AccountState::InSync { .. });
-                update_row(&mut w.rows, &tag, state.clone(), spendable, None);
-                spendable
+                if reopened {
+                    // The reopen repainted every row: the account's answer is
+                    // its reopened row, whatever the read said before it.
+                    match w.rows.iter().find(|r| r.id.tag() == tag) {
+                        Some(row) => {
+                            state = row.state.clone();
+                            row.spendable
+                        }
+                        None => false,
+                    }
+                } else {
+                    let spendable = w.wallet.accounts().iter().any(|(t, _)| *t == tag)
+                        && matches!(state, AccountState::InSync { .. });
+                    update_row(&mut w.rows, &tag, state.clone(), spendable, None);
+                    spendable
+                }
             }
             Session::Locked => false,
         };
         // The automatic settle: a check that shows the account landed settles
         // it, and the reply says what was done, with the page Settle's reply
-        // carries. An account set aside at open settles too, and stays aside
-        // until the wallet is opened again, so it is not spendable here.
+        // carries. An account set aside at open that read cleanly took the
+        // reopen above, which settled it if it landed, so the settle here
+        // runs only when no reopen ran.
         let mut settled = None;
-        if let Session::Wallet(w) = &mut self.session
+        if !reopened
+            && let Session::Wallet(w) = &mut self.session
             && matches!(state, AccountState::SpendLanded { .. })
             && !asked()
         {
@@ -2746,6 +2874,7 @@ impl<C: Connect> Worker<C> {
             spendable,
             text,
             settled,
+            view,
         }
     }
 
@@ -2774,6 +2903,33 @@ impl<C: Connect> Worker<C> {
                     store,
                     master: w.master,
                     client,
+                })
+            }
+        }
+    }
+
+    /// Take the open store out of the session for an operation that writes
+    /// it and asks no node ([`Worker::add`]: the account is derived from the
+    /// seed alone). The session is left Locked; the caller reopens it.
+    fn take_store_offline(&mut self) -> Result<TakenStoreOffline, Refusal> {
+        if matches!(self.session, Session::Locked) {
+            return Err(Self::lost());
+        }
+        self.plan = None;
+        self.stake_plan = None;
+        match core::mem::replace(&mut self.session, Session::Locked) {
+            Session::Locked => Err(Self::lost()),
+            Session::Store(s) => Ok(TakenStoreOffline {
+                dir: s.dir,
+                store: s.store,
+                master: s.master,
+            }),
+            Session::Wallet(w) => {
+                let (store, _old) = w.wallet.into_parts();
+                Ok(TakenStoreOffline {
+                    dir: w.dir,
+                    store,
+                    master: w.master,
                 })
             }
         }
@@ -2919,6 +3075,110 @@ impl<C: Connect> Worker<C> {
         Reply::Restored {
             ok,
             text: page,
+            opened,
+        }
+    }
+
+    /// Store the next account before it is funded (`Command::Add`), as the
+    /// command line's `add` does (`cli::cmd_add`): the library derives the
+    /// account at the highest stored index plus one, awaiting accounts
+    /// counting as stored, and writes an ordinary record, asking no node. A
+    /// store open on its own can add too: the seed is the whole of what the
+    /// write needs, and the node is only how the reopened wallet reads it
+    /// back. The pre-check names an account the store already holds; the
+    /// keystore's insert-only refusal is the backstop behind it. Either way
+    /// the store goes back into the session: the reply's view is the wallet
+    /// as it opened again, the new account's row in it.
+    fn add(&mut self, id: RequestId) -> Reply {
+        // The checks, against the session as it stands: the master seed the
+        // account is derived from (a store without one cannot add, the
+        // library's `add` says so, and `import` is the route for key
+        // material made elsewhere), the index the library chooses, and
+        // whether that account is already held. Nothing runs between these
+        // and the write, so what they saw is what the write finds.
+        let (next, collision) = {
+            let (store, master) = match &self.session {
+                Session::Locked => return Self::not_unlocked(),
+                Session::Store(s) => (&s.store, s.master.as_ref()),
+                Session::Wallet(w) => (w.wallet.store(), w.master.as_ref()),
+            };
+            let Some(master) = master else {
+                return Reply::Refused(no_master());
+            };
+            // The library is the sole chooser of the index: the command
+            // carries none, so the interface can never offer one.
+            let next = match cli::add::next_account_index(store) {
+                Ok(next) => next,
+                Err(e) => return refused(RefusalKind::Library, text::refusal(e)),
+            };
+            // The pre-check, so the refusal can name the stored account. A
+            // store read that fails here leaves the refusal to the write,
+            // whose own page says what the store said.
+            let tag = derive::derive_account_tag(master, next);
+            let collision = match store.view(&tag) {
+                Ok(Some(held)) => Some((tag, held.wots_index)),
+                Ok(None) | Err(_) => None,
+            };
+            (next, collision)
+        };
+        if let Some((tag, index)) = collision {
+            return refused(
+                RefusalKind::Library,
+                text::page(
+                    &[],
+                    Outcome::AccountAlreadyStored {
+                        account: next,
+                        tag,
+                        index,
+                    },
+                ),
+            );
+        }
+        let TakenStoreOffline {
+            dir,
+            mut store,
+            master,
+        } = match self.take_store_offline() {
+            Ok(parts) => parts,
+            Err(r) => return Reply::Refused(r),
+        };
+        let Some(master) = master else {
+            // Unreachable: the checks above held the seed. The store is read
+            // back either way.
+            let _ = self.reopen(id, dir, store, None);
+            return Reply::Refused(no_master());
+        };
+        let added = match cli::add::add_account(&mut store, next, &master) {
+            Ok(added) => added,
+            // The backstop behind the pre-check: nothing was written. The
+            // store goes back into the session, and the refusal is the
+            // library's own words.
+            Err(e) => {
+                let _ = self.reopen(id, dir, store, Some(master));
+                return Reply::Refused(library(e));
+            }
+        };
+        let added_account = AccountId::from_tag(added.tag);
+        let opened = self.reopen(id, dir, store, Some(master));
+        // The add wrote the account before it is funded. A wallet that opened
+        // against a node carries the library's awaiting partition, which says
+        // so; a store that could not open has no partition, so the row the
+        // add just wrote is read as awaiting balance here, where the add
+        // knows it.
+        let opened = opened.map(|mut view| {
+            if let Some(row) = view.accounts.iter_mut().find(|r| r.id == added_account)
+                && matches!(row.state, AccountState::NotReconciled)
+            {
+                row.set_state(AccountState::AwaitingBalance {
+                    position: Some(added.account),
+                });
+            }
+            view
+        });
+        Reply::Added {
+            account_index: added.account,
+            account: added_account,
+            destination: added_account.destination(),
             opened,
         }
     }
@@ -3460,9 +3720,13 @@ impl<C: Connect> Worker<C> {
                     false
                 }
                 Session::Wallet(w) => {
+                    // The report says what the chain answered, whole; the
+                    // row says what the library's partition made the
+                    // account ([`awaiting_read`]).
+                    let row_state = awaiting_read(&w.wallet, &tag, state.clone());
                     let spendable = w.wallet.accounts().iter().any(|(t, _)| *t == tag)
                         && matches!(state, AccountState::InSync { .. });
-                    update_row(&mut w.rows, &tag, state.clone(), spendable, None);
+                    update_row(&mut w.rows, &tag, row_state, spendable, None);
                     spendable
                 }
                 Session::Locked => false,

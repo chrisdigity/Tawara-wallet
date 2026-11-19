@@ -185,18 +185,26 @@ pub enum Reply {
     },
     /// One account, reconciled now. `spendable` is whether a spend may be
     /// planned from it now, as [`crate::view::AccountRow::spendable`] says:
-    /// it reconciled, and the wallet held it when it opened (an account set
-    /// aside then stays aside until the store is opened again). `settled` is
-    /// set when the read showed the spend landed and the worker settled the
-    /// account on its own; `state`, `spendable` and
+    /// it reconciled and the wallet held it when it opened, or the read made
+    /// an account the wallet had set aside rejoin -- which reopens the
+    /// wallet, and `state` and `spendable` are then what the reopened store's
+    /// row says. `settled` is set when the read showed the spend landed and
+    /// the worker settled the account on its own; `state`, `spendable` and
     /// `text` are then what the settle left, with the library's settled
-    /// page as `text`.
+    /// page as `text`. A settlement the reopen made rides in `view`'s own
+    /// `settled` instead, and `settled` here is empty then.
     Status {
         account: AccountId,
         state: AccountState,
         spendable: bool,
         text: String,
         settled: Option<SettledAccount>,
+        /// The store reopened whole, when this read made an account the
+        /// wallet had set aside rejoin (see `spendable`): every account's row
+        /// as the reopen left it, its settlements included. `None` when no
+        /// reopen ran, and for a read with a scan bound (a recovery search),
+        /// whose account waits for the next full refresh to rejoin.
+        view: Option<WalletView>,
     },
     /// What an acknowledged advance did. `ok` is whether the library counts
     /// it as done (the command line's exit status 0); `advanced_to` is the
@@ -228,6 +236,27 @@ pub enum Reply {
     Discovered {
         text: String,
         accounts: Vec<Discovered>,
+    },
+    /// An account was stored before it is funded ([`crate::Command::Add`]):
+    /// the library derived it at the highest stored index plus one, wrote
+    /// it, and derived its position-0 address before writing, so the
+    /// destination below is known at once. `opened` is the wallet as it
+    /// opened again, with the new account's row in it. An `Err` says why the
+    /// wallet would not open again (the store stays open on its own, with
+    /// the library's page as its notice), or why the store could not be read
+    /// back (then it is closed, and [`Event::Locked`] follows): the add
+    /// stands either way.
+    Added {
+        /// The account index the account was derived at: the library's
+        /// choice.
+        account_index: u32,
+        /// The account's tag, as every later command addresses it.
+        account: AccountId,
+        /// The account's destination: Base58 over the tag and its CRC16,
+        /// the form to give a payer. `None` only if it cannot be rendered
+        /// (see [`AccountId::destination`]).
+        destination: Option<String>,
+        opened: Result<WalletView, Refusal>,
     },
     /// The node's chain tip, when it was solved, in milliseconds since the
     /// epoch, and the Mesh middleware's own sync state, when it sent one.

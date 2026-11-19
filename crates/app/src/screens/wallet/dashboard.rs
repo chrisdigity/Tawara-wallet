@@ -670,9 +670,13 @@ fn stacked<'a>(
 }
 
 /// Whether the dashboard offers to copy an account's destination: a
-/// reconciled one's, and a new one's. Any other has Review.
+/// reconciled one's, and an awaiting one's — its address is how the account
+/// gets funded. Any other has Review.
 fn offers_copy(account: &AccountRow) -> bool {
-    account.is_new() || matches!(account.state, AccountState::InSync { .. })
+    matches!(
+        account.state,
+        AccountState::AwaitingBalance { .. } | AccountState::InSync { .. }
+    )
 }
 
 /// An account's Review, which opens its page: tonal amber when its state is

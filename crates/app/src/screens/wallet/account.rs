@@ -12,8 +12,8 @@ use iced::{Alignment, Element, Length};
 use tawara_wallet_core::view::{AccountRow, AccountState, DivergenceKind, ReservationState};
 
 use super::{
-    NEW_ACCOUNT, action, balance_text, destination, destination_with_copy, figure, frame, kind,
-    name, report, row_of, status,
+    action, awaiting_wording, balance_text, destination, destination_with_copy, figure, frame,
+    kind, name, report, row_of, status,
 };
 use crate::app::{AccountPage, Message, Model, ReportKey, To, WalletMsg, WalletPage};
 use crate::icon::Icon;
@@ -72,12 +72,12 @@ pub fn view<'a>(
         ));
     }
     // The name is part of a Base58 destination, so it is not set in the
-    // title's capitals.
-    frame(
-        model,
-        page,
-        "Account",
-        format!("{} · {}", name(account.id), kind(account)),
+    // title's capitals. An account with no balance is offered no check:
+    // nothing can be asked of it that could work, and Receive is the one
+    // action its page allows.
+    let header = if matches!(account.state, AccountState::AwaitingBalance { .. }) {
+        Vec::new()
+    } else {
         vec![action(
             model,
             "Check now",
@@ -85,7 +85,14 @@ pub fn view<'a>(
             Size::Header,
             Some(Icon::Refresh),
             WalletMsg::Check(account.id),
-        )],
+        )]
+    };
+    frame(
+        model,
+        page,
+        "Account",
+        format!("{} · {}", name(account.id), kind(account)),
+        header,
         body,
     )
 }
@@ -103,15 +110,20 @@ fn panel<'a>(
     };
     let (callout, buttons): (Element<'a, Message>, Vec<Element<'a, Message>>) = match &account.state
     {
-        // A new account: nothing to review, and Receive to be paid.
-        AccountState::Diverged { .. } if account.is_new() => (
-            ui::accent_callout(Icon::ShieldCheck, "New Account", NEW_ACCOUNT),
-            vec![button(
-                "Receive",
-                theme::Button::Secondary,
-                WalletMsg::Open(To::Receive(Some(id))),
-            )],
-        ),
+        // An account stored before it is funded: nothing to review, and
+        // Receive to be paid. The note follows the row's label, so page and
+        // row never contradict each other.
+        AccountState::AwaitingBalance { position } => {
+            let (label, note) = awaiting_wording(*position);
+            (
+                ui::accent_callout(Icon::ShieldCheck, label, note),
+                vec![button(
+                    "Receive",
+                    theme::Button::Secondary,
+                    WalletMsg::Open(To::Receive(Some(id))),
+                )],
+            )
+        }
         AccountState::InSync { .. } if account.spendable => (
             ui::accent_callout(
                 Icon::ShieldCheck,
