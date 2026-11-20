@@ -767,29 +767,10 @@ const NOTHING_RECEIVED: &str = "Your wallet has not yet received any coins.";
 /// The balance card's line for the same wallet.
 const NOTHING_YET: &str =
     "Once you've received coins into your account we'll be able to see the balance here.";
-/// The account page's note for the wallet's original account, which the chain
-/// has not answered for yet.
+/// The account page's note for an account the chain has not answered for
+/// yet.
 const NEW_ACCOUNT: &str = "This account has not yet received any coins. Share its destination above, or use Receive, \
      to be paid.";
-/// The account page's note for a later account prepared before it is funded.
-/// It says what the row says, so page and row never contradict each other.
-const EMPTY_ACCOUNT: &str = "This account is stored and ready to receive, and holds nothing yet. Share its \
-     destination above, or use Receive, to be paid; sending funds to its address is all the activation it \
-     needs.";
-
-/// An awaiting account's wording, keyed on its position in the wallet's
-/// index chain: position 0 is the wallet's original account, and reads as it
-/// always has; a later one is a prepared destination. The library's awaiting
-/// partition only ever holds never-signed accounts, so the position is the
-/// only word that changes; both read as the normal state they are, never as
-/// an error. Returns the row's label and the note that follows it, so page
-/// and row never contradict each other.
-pub(crate) fn awaiting_wording(position: Option<u32>) -> (&'static str, &'static str) {
-    match position {
-        Some(0) => ("New Account", NEW_ACCOUNT),
-        _ => ("Empty Account", EMPTY_ACCOUNT),
-    }
-}
 
 /// The balance an account is shown with: the node's figure, or zero for an
 /// account awaiting balance, which holds nothing yet.
@@ -823,8 +804,8 @@ pub(crate) const CHECKING: &str = "Checking…";
 
 /// An account's state in a word or two, and its colour. The library's report
 /// for a state that needs one is on the account's own page. An account
-/// awaiting balance reads as the normal state it is — "New Account" at
-/// position 0, "Empty Account" later — never as paused.
+/// awaiting balance reads as the normal state it is — "New Account", the
+/// row it has always had — never as paused.
 fn status(row: &AccountRow) -> (&'static str, iced::Color) {
     state_status(&row.state)
 }
@@ -832,9 +813,7 @@ fn status(row: &AccountRow) -> (&'static str, iced::Color) {
 /// [`status`] for a state read without its row.
 fn state_status(state: &AccountState) -> (&'static str, iced::Color) {
     match state {
-        AccountState::AwaitingBalance { position } => {
-            (awaiting_wording(*position).0, color::TEXT_SECONDARY)
-        }
+        AccountState::AwaitingBalance { .. } => ("New Account", color::TEXT_SECONDARY),
         AccountState::InSync { .. } => ("Address confirmed", color::ACCENT),
         AccountState::SpendOutstanding {
             reservation: ReservationState::Dead { .. },
@@ -940,21 +919,16 @@ mod tests {
     }
 
     #[test]
-    fn an_awaiting_account_reads_by_its_position_and_the_note_follows() {
-        // Position 0 is the wallet's original account, exactly as it has
-        // always read; a later one is a prepared destination. An account in
-        // no index chain (an imported one) is a later one, not the
-        // wallet's own.
-        for (position, label, note) in [
-            (Some(0), "New Account", NEW_ACCOUNT),
-            (Some(1), "Empty Account", EMPTY_ACCOUNT),
-            (Some(7), "Empty Account", EMPTY_ACCOUNT),
-            (None, "Empty Account", EMPTY_ACCOUNT),
-        ] {
-            assert_eq!(awaiting_wording(position), (label, note), "{position:?}");
+    fn an_awaiting_account_reads_as_a_new_account_whatever_its_position() {
+        // The library's awaiting partition only ever holds never-signed
+        // accounts, so every awaiting row is at key position 0 and reads
+        // exactly as a new account always has — the wallet's own account 0
+        // and any later one alike. One the store signed from and the chain
+        // no longer finds is a divergence, and never reads this way.
+        for position in [Some(0), Some(1), Some(7), None] {
             assert_eq!(
                 state_status(&AccountState::AwaitingBalance { position }),
-                (label, color::TEXT_SECONDARY),
+                ("New Account", color::TEXT_SECONDARY),
                 "{position:?}"
             );
         }

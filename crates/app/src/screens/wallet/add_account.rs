@@ -41,7 +41,7 @@ pub fn view<'a>(
                 ui::section_label("Add the next account"),
                 t(
                     "Adds the next account in this wallet's index chain right away. It is stored \
-                     before it has any balance and shows as an empty account until it first \
+                     before it has any balance, and shows as a new account until it first \
                      receives coins; sending funds to its address is all the activation it needs.",
                     ty::BODY_SMALL,
                     color::TEXT_SECONDARY,

@@ -12,8 +12,8 @@ use iced::{Alignment, Element, Length};
 use tawara_wallet_core::view::{AccountRow, AccountState, DivergenceKind, ReservationState};
 
 use super::{
-    action, awaiting_wording, balance_text, destination, destination_with_copy, figure, frame,
-    kind, name, report, row_of, status,
+    NEW_ACCOUNT, action, balance_text, destination, destination_with_copy, figure, frame, kind,
+    name, report, row_of, status,
 };
 use crate::app::{AccountPage, Message, Model, ReportKey, To, WalletMsg, WalletPage};
 use crate::icon::Icon;
@@ -113,17 +113,14 @@ fn panel<'a>(
         // An account stored before it is funded: nothing to review, and
         // Receive to be paid. The note follows the row's label, so page and
         // row never contradict each other.
-        AccountState::AwaitingBalance { position } => {
-            let (label, note) = awaiting_wording(*position);
-            (
-                ui::accent_callout(Icon::ShieldCheck, label, note),
-                vec![button(
-                    "Receive",
-                    theme::Button::Secondary,
-                    WalletMsg::Open(To::Receive(Some(id))),
-                )],
-            )
-        }
+        AccountState::AwaitingBalance { .. } => (
+            ui::accent_callout(Icon::ShieldCheck, "New Account", NEW_ACCOUNT),
+            vec![button(
+                "Receive",
+                theme::Button::Secondary,
+                WalletMsg::Open(To::Receive(Some(id))),
+            )],
+        ),
         AccountState::InSync { .. } if account.spendable => (
             ui::accent_callout(
                 Icon::ShieldCheck,
