@@ -1796,8 +1796,8 @@ fn an_add_stores_the_next_account_before_it_is_funded() {
             assert!(!row.spendable);
 
             // The funded account is untouched, and the total counts the
-            // awaiting account as zero. The rows are the store's, in its
-            // own order.
+            // awaiting account as zero. The rows are in the wallet's own
+            // order: account 0 first, whatever the tags sort to.
             assert_eq!(view.accounts.len(), 2, "{view:?}");
             let first = view
                 .accounts
@@ -1858,6 +1858,12 @@ fn each_add_takes_the_next_index_and_awaiting_accounts_count_as_stored() {
         Total::Whole(u128::from(FUNDS)),
         "awaiting accounts count as zero: {view:?}"
     );
+
+    // The rows read in the wallet's own order — account 0, then 1, then 2 —
+    // whatever the tags sort to: the store lists its accounts by tag, and
+    // the tags of this seed's accounts sort as 1, 2, 0.
+    let numbered: Vec<u32> = view.accounts.iter().filter_map(|r| r.number).collect();
+    assert_eq!(numbered, [0, 1, 2], "{view:?}");
 }
 
 #[test]

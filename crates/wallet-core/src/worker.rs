@@ -1529,6 +1529,14 @@ impl<C: Connect> Worker<C> {
             },
         };
         self.number(&mut view.accounts);
+        // The wallet's own order, for every reply's rows: derived accounts
+        // by their number in the index chain — the order the pages name
+        // ("Recovery phrase · account N") — then accounts with no number in
+        // the store's own order (imported ones, and derived ones beyond the
+        // derivation search's ceiling). The store lists its accounts by tag,
+        // which reads as no order at all.
+        view.accounts
+            .sort_by_key(|r| (r.number.is_none(), r.number.unwrap_or(0)));
         Some(view)
     }
 
@@ -3738,6 +3746,15 @@ impl<C: Connect> Worker<C> {
                 text,
             });
         }
+        // The reports in the wallet's own order, as every view carries them
+        // (`Worker::view`): derived accounts by their number in the index
+        // chain, then the rest. The numbers were found when the store was
+        // last shown, and every account the store holds was in that view.
+        let numbers = self.numbers.borrow();
+        reports.sort_by_key(|r| {
+            let number = numbers.get(&r.account.tag()).copied().flatten();
+            (number.is_none(), number.unwrap_or(0))
+        });
         Reply::Reviewed(reports)
     }
 }
