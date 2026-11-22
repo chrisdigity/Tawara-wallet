@@ -657,10 +657,10 @@ pub struct AccountRow {
     /// account reconciled when it did, and it is in sync.
     pub spendable: bool,
     /// A derived account's number, as the command line's `restore
-    /// --account N` names it, found by deriving from the store's seed
-    /// (`crate::worker`, "Account numbers"). `None` for an imported
-    /// account, for a store without its seed, and for a derived account
-    /// not found within [`crate::DISCOVER_MAX_TO`].
+    /// --account N` names it, read from the account's own record when the
+    /// row was built (`crate::worker`, "Account numbers"). `None` for an
+    /// imported account, which carries no number, and for a record the
+    /// store cannot be read for.
     pub number: Option<u32>,
     /// Whether the store holds an open reservation for it (the library's
     /// `AccountView::pending`), as the store said when the row was made and as

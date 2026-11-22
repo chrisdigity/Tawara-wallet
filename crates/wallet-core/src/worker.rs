@@ -139,13 +139,17 @@
 //! # Account numbers
 //!
 //! The command line names a derived account by its number (`restore
-//! --account N`); the store keeps it in a record the library does not expose.
-//! The worker finds it as the command line does: account N's tag is
-//! `derive::derive_account_tag(master, N)`, so
-//! it derives 0, 1, 2 and on from the session's seed until every derived
-//! account is found, or until the discovery sweep's ceiling, and remembers
-//! what it found for as long as it runs. Nothing is asked of the node and
-//! nothing written.
+//! --account N`); the store keeps that number in the account's own record
+//! (`AccountView::account_index`), and every row reads it from there when it
+//! is built. Labels, the add-account flow's next index and the awaiting
+//! partition all read the same records. Nothing is derived to name an
+//! account, and nothing is asked of the node or written.
+//!
+//! The record is the one authority, whatever the session holds: a store
+//! without its master seed still shows the numbers its derived records
+//! state, and a derived account numbered past the discovery sweep's ceiling
+//! shows the number it was stored at, where a derivation would have found
+//! neither.
 //!
 //! # Progress
 //!
@@ -154,7 +158,7 @@
 //! on as [`Event::Progress`]. A status read reports none: the library's walk
 //! for it takes a cancel and no counter.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -205,8 +209,8 @@ use crate::staking::{
 };
 use crate::text;
 use crate::view::{
-    AccountId, AccountKind, AccountRow, AccountState, DivergenceKind, Notice, NoticeKind,
-    SettledAccount, WalletView,
+    AccountId, AccountRow, AccountState, DivergenceKind, Notice, NoticeKind, SettledAccount,
+    WalletView,
 };
 
 /// How long the wallet stays unlocked with nothing done, unless the
@@ -455,7 +459,6 @@ pub fn spawn<C: Connect>(
                 idle_stops: false,
                 stopped: Arc::new(AtomicBool::new(false)),
                 next_plan: 1,
-                numbers: RefCell::new(BTreeMap::new()),
                 settled: Vec::new(),
                 poisoned: false,
             };
@@ -593,11 +596,6 @@ struct Worker<C: Connect> {
     /// command.
     stopped: Arc<AtomicBool>,
     next_plan: u64,
-    /// The derived accounts' numbers found so far, by tag: a tag names one
-    /// account of one seed, so what was found holds for as long as the
-    /// worker runs. Not secret: a tag is public, and its number is the
-    /// command line's name for it.
-    numbers: RefCell<BTreeMap<Tag, Option<u32>>>,
     /// The accounts the running command settled on its own, with the
     /// library's page for each, for the view it answers with.
     /// Cleared before each command.
@@ -1048,11 +1046,26 @@ fn store_rows(store: &Keystore<Disk>) -> Result<Vec<AccountRow>, Refusal> {
             index: h.index.get(),
             state: AccountState::NotReconciled,
             spendable: false,
-            number: None,
+            number: recorded_number(store, &h.tag),
             reserved: reserved_in(store, &h.tag),
             archived: false,
         })
         .collect())
+}
+
+/// The wallet's order of accounts by number, as every reply sorts them
+/// (`Worker::view`): numbered accounts by their number, the rest after
+/// them. The one sort key, shared by every sort of rows and reports.
+fn number_order(number: Option<u32>) -> (bool, u32) {
+    (number.is_none(), number.unwrap_or(0))
+}
+
+/// The account number a store's record states for `tag`
+/// (`AccountView::account_index`): the command line's `restore --account N`
+/// names it by. `None` for an imported account, which carries no number,
+/// and for a tag the store does not hold or cannot be read for.
+fn recorded_number(store: &Keystore<Disk>, tag: &Tag) -> Option<u32> {
+    store.view(tag).ok().flatten().and_then(|v| v.account_index)
 }
 
 /// Whether the store holds an open reservation for `tag`: the library's
@@ -1188,7 +1201,7 @@ fn wallet_rows<T: Transport>(wallet: &Wallet<Disk, T>) -> Result<Vec<AccountRow>
                 index: h.index.get(),
                 state,
                 spendable,
-                number: None,
+                number: recorded_number(wallet.store(), &h.tag),
                 reserved: reserved_in(wallet.store(), &h.tag),
                 archived: false,
             }
@@ -1289,28 +1302,6 @@ fn settle_landed<T: Transport>(
         Err(d) => AccountState::from_divergence(&d),
     };
     AutoSettle::Settled { text, state }
-}
-
-/// Which of `derived` the seed derives, and as which account: the tag of
-/// account N is `derive::derive_account_tag(master, N)`, as `restore
-/// --account N` makes it, so N is found by deriving 0, 1, 2 and on until
-/// every one is found or the discovery sweep's ceiling is passed. One
-/// derivation is one key's public half, about what a sweep pays per
-/// account without the node. An account not found is `None`.
-fn derivation_numbers(master: &Secret<SEED_LEN>, derived: &[Tag]) -> Vec<(Tag, Option<u32>)> {
-    let mut left: Vec<Tag> = derived.to_vec();
-    let mut found = Vec::with_capacity(derived.len());
-    for n in 0..=crate::DISCOVER_MAX_TO {
-        if left.is_empty() {
-            break;
-        }
-        let tag = derive::derive_account_tag(master, n);
-        if let Some(at) = left.iter().position(|t| *t == tag) {
-            found.push((left.swap_remove(at), Some(n)));
-        }
-    }
-    found.extend(left.into_iter().map(|t| (t, None)));
-    found
 }
 
 /// Replace one account's row after an operation on it.
@@ -1545,45 +1536,19 @@ impl<C: Connect> Worker<C> {
                 personalization: saved,
             },
         };
-        self.number(&mut view.accounts);
         // The wallet's own order, for every reply's rows: derived accounts
-        // by their number in the index chain — the order the pages name
+        // by the number their records state — the order the pages name
         // ("Recovery phrase · account N") — then accounts with no number in
         // the store's own order (imported ones, and derived ones beyond the
         // derivation search's ceiling). The store lists its accounts by tag,
         // which reads as no order at all.
-        view.accounts
-            .sort_by_key(|r| (r.number.is_none(), r.number.unwrap_or(0)));
+        view.accounts.sort_by_key(|r| number_order(r.number));
         // The document's own order on top, where one is saved: the person's
         // arrangement overrides the default, and the archive flags land
         // with it.
         let saved = view.personalization.clone();
         personalization::merge(&mut view.accounts, &saved);
         Some(view)
-    }
-
-    /// Put each derived account's number on its row (module doc, "Account
-    /// numbers"), searching once for those not yet known.
-    fn number(&self, rows: &mut [AccountRow]) {
-        let master = match &self.session {
-            Session::Locked => None,
-            Session::Store(s) => s.master.as_ref(),
-            Session::Wallet(w) => w.master.as_ref(),
-        };
-        let mut known = self.numbers.borrow_mut();
-        let missing: Vec<Tag> = rows
-            .iter()
-            .filter(|r| r.kind == AccountKind::Derived && !known.contains_key(&r.id.tag()))
-            .map(|r| r.id.tag())
-            .collect();
-        if let Some(master) = master
-            && !missing.is_empty()
-        {
-            known.extend(derivation_numbers(master, &missing));
-        }
-        for row in rows {
-            row.number = known.get(&row.id.tag()).copied().flatten();
-        }
     }
 
     fn handle(&mut self, id: RequestId, command: Command) -> Reply {
@@ -3813,14 +3778,17 @@ impl<C: Connect> Worker<C> {
             });
         }
         // The reports in the wallet's own order, as every view carries them
-        // (`Worker::view`): derived accounts by their number in the index
-        // chain, then the rest. The numbers were found when the store was
-        // last shown, and every account the store holds was in that view.
-        let numbers = self.numbers.borrow();
-        reports.sort_by_key(|r| {
-            let number = numbers.get(&r.account.tag()).copied().flatten();
-            (number.is_none(), number.unwrap_or(0))
-        });
+        // (`Worker::view`): derived accounts by the number their records
+        // state, then the rest. The rows hold those numbers, and every
+        // account reported was in the rows.
+        let numbers: BTreeMap<Tag, Option<u32>> = match &self.session {
+            Session::Store(s) => s.rows.iter().map(|r| (r.id.tag(), r.number)).collect(),
+            Session::Wallet(w) => w.rows.iter().map(|r| (r.id.tag(), r.number)).collect(),
+            // Unreachable: the review above left every other session away,
+            // and nothing locked it since.
+            Session::Locked => BTreeMap::new(),
+        };
+        reports.sort_by_key(|r| number_order(numbers.get(&r.account.tag()).copied().flatten()));
         Reply::Reviewed(reports)
     }
 }

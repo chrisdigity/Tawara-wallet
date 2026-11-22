@@ -5301,6 +5301,140 @@ fn derived_accounts_carry_the_number_the_command_line_names_them_by() {
     assert_eq!(number(AccountId::from_tag(tag(3))), Some(3));
 }
 
+/// A store the test writes an account into directly, as
+/// [`an_add_refuses_when_the_index_range_is_spent`] does: the wallet is
+/// locked so the store's own lock is free, the store is opened under the
+/// harness's password, the account is added with the keystore's
+/// insert-only `add`, and the handle is dropped before the worker unlocks
+/// it.
+fn write_account_directly(h: &mut Harness, dir: &Path, account_index: u32) {
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    assert_eq!(h.wait_locked(Duration::from_secs(5)), LockReason::Asked);
+    let mut written = Keystore::open(
+        dir,
+        &Unlock {
+            password: PASSWORD.as_bytes(),
+            nonce_seed: [3; 32],
+        },
+    )
+    .expect("the test opens the store");
+    written
+        .add(mochimo_crypto::account::Account::derive(
+            &master(),
+            account_index,
+        ))
+        .expect("the test stores the account");
+    drop(written);
+}
+
+#[test]
+fn an_account_beyond_the_sweeps_ceiling_carries_its_true_number() {
+    let scratch = Scratch::new("number-ceiling");
+    let dir = scratch.store();
+    let (mut h, _) = funded(&scratch);
+    // Account 5's number is one the old derivation walk never named when
+    // the sweep's ceiling sat below it. The record states it; nothing is
+    // derived to find it.
+    let far = DISCOVER_MAX_TO + 1;
+    write_account_directly(&mut h, &dir, far);
+
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert_eq!(view.accounts.len(), 2, "{view:?}");
+    let row = view
+        .accounts
+        .iter()
+        .find(|r| r.id == AccountId::from_tag(tag(far)))
+        .expect("the far account's row");
+    assert_eq!(row.number, Some(far), "{view:?}");
+    assert_eq!(
+        row.state,
+        AccountState::AwaitingBalance {
+            position: Some(far)
+        }
+    );
+    // The numbered accounts read in number order, and the far one's true
+    // number puts it after account 0's.
+    let numbered: Vec<Option<u32>> = view.accounts.iter().map(|r| r.number).collect();
+    assert_eq!(numbered, [Some(0), Some(far)], "{view:?}");
+
+    // The review reports the same order, from the rows' own numbers.
+    let reports = match h.call(Command::Review) {
+        Reply::Reviewed(reports) => reports,
+        other => panic!("expected the review, got {other:?}"),
+    };
+    let reported: Vec<AccountId> = reports.iter().map(|r| r.account).collect();
+    assert_eq!(reported, [account0(), AccountId::from_tag(tag(far))]);
+}
+
+#[test]
+fn the_maximal_index_account_shows_its_full_number_and_sorts_last() {
+    let scratch = Scratch::new("number-max");
+    let dir = scratch.store();
+    let (mut h, _) = funded(&scratch);
+    // The last index the store can hold, as the index-range test writes it.
+    write_account_directly(&mut h, &dir, u32::MAX);
+
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert_eq!(view.accounts.len(), 2, "{view:?}");
+    let row = view
+        .accounts
+        .iter()
+        .find(|r| r.id == AccountId::from_tag(tag(u32::MAX)))
+        .expect("the maximal account's row");
+    assert_eq!(row.number, Some(u32::MAX), "{view:?}");
+    assert_eq!(
+        row.state,
+        AccountState::AwaitingBalance {
+            position: Some(u32::MAX)
+        }
+    );
+    // Account 0 first, the maximal account last — by its number, not
+    // nameless in the store's tag order.
+    let numbered: Vec<Option<u32>> = view.accounts.iter().map(|r| r.number).collect();
+    assert_eq!(numbered, [Some(0), Some(u32::MAX)], "{view:?}");
+}
+
+#[test]
+fn a_foreign_masterless_store_shows_its_derived_rows_recorded_numbers() {
+    let scratch = Scratch::new("number-masterless");
+    let dir = scratch.store();
+    // A store another tool wrote: no master seed was put in it, and a
+    // derived account's record stands on its own stored identity. There is
+    // no seed to derive any number from.
+    let mut written = Keystore::create(
+        &dir,
+        &Init {
+            password: PASSWORD.as_bytes(),
+            salt: [7; SALT_LEN],
+            nonce_seed: [5; NONCE_SEED_LEN],
+            kdf: Kdf::RECOMMENDED,
+        },
+    )
+    .expect("the test writes the store");
+    written
+        .add(mochimo_crypto::account::Account::derive(&master(), 2))
+        .expect("the test stores the derived account");
+    drop(written);
+
+    let mut h = Harness::with_node();
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert_eq!(view.accounts.len(), 1, "{view:?}");
+    // The record's own number is the row's, though no seed could have
+    // derived it: the store holds none, and the library's reconciliation
+    // says as much (the row is what that refusal made it).
+    assert_eq!(view.accounts[0].number, Some(2), "{view:?}");
+    assert!(
+        matches!(
+            view.accounts[0].state,
+            AccountState::Diverged {
+                kind: DivergenceKind::NoMaster,
+                ..
+            }
+        ),
+        "{view:?}"
+    );
+}
+
 // ------------------------------------------------------- personalization
 //
 // The account personalization the wallet keeps in the keystore's own
