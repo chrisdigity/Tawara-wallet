@@ -43,6 +43,15 @@ pub enum Icon {
     /// Three stacked layers, for staking: Lucide's `layers`, in the same 24
     /// by 24 box and stroke.
     Layers,
+    /// A pencil, for editing: Lucide's `pencil`, in the same 24 by 24 box
+    /// and stroke.
+    Pencil,
+    /// An arrow up, for moving an account's row up: Lucide's `arrow-up`, in
+    /// the same 24 by 24 box and stroke.
+    ArrowUp,
+    /// An arrow down, for moving an account's row down: Lucide's
+    /// `arrow-down`, in the same 24 by 24 box and stroke.
+    ArrowDown,
 }
 
 /// One drawn part of an icon.
@@ -182,6 +191,15 @@ impl Icon {
                 Path("M12 2 2 7l10 5 10-5-10-5z"),
                 Path("m2 17 10 5 10-5M2 12l10 5 10-5"),
             ],
+            Icon::Pencil => &[
+                Path(
+                    "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 \
+                     4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+                ),
+                Path("m15 5 4 4"),
+            ],
+            Icon::ArrowUp => &[Path("m5 12 7-7 7 7M12 19V5")],
+            Icon::ArrowDown => &[Path("M12 5v14m7-7-7 7-7-7")],
         }
     }
 }
@@ -525,7 +543,7 @@ fn arc(
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 26] = [
+    const ALL: [Icon; 29] = [
         Icon::Wallet,
         Icon::Send,
         Icon::Receive,
@@ -552,6 +570,9 @@ mod tests {
         Icon::ChevronLeft,
         Icon::ChevronRight,
         Icon::Layers,
+        Icon::Pencil,
+        Icon::ArrowUp,
+        Icon::ArrowDown,
     ];
 
     #[test]

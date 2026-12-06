@@ -196,6 +196,7 @@ use crate::explorer::{
     TransactionView,
 };
 use crate::node::{self, Connect, NetworkName, SyncState};
+use crate::personalization::{self, Document};
 use crate::secret::{PhraseForDisplay, SecretText};
 use crate::spend::{self, SpendRequest};
 use crate::staking::{
@@ -1511,6 +1512,18 @@ impl<C: Connect> Worker<C> {
 
     fn view(&self) -> Option<WalletView> {
         let settled = self.settled.clone();
+        // The personalization the open store holds, read from its metadata:
+        // the document as the store has it, applied to the rows the view
+        // carries and carried by the view itself.
+        let store = match &self.session {
+            Session::Locked => return None,
+            Session::Store(s) => &s.store,
+            Session::Wallet(w) => w.wallet.store(),
+        };
+        let saved = match store.wallet_meta_value(personalization::META_KEY) {
+            Ok(Some(bytes)) => personalization::decode(bytes),
+            Ok(None) | Err(_) => Document::default(),
+        };
         let mut view = match &self.session {
             Session::Locked => return None,
             Session::Store(s) => WalletView {
@@ -1519,6 +1532,7 @@ impl<C: Connect> Worker<C> {
                 opened: false,
                 notice: s.notice.clone(),
                 settled,
+                personalization: saved,
             },
             Session::Wallet(w) => WalletView {
                 dir: w.dir.clone(),
@@ -1526,6 +1540,7 @@ impl<C: Connect> Worker<C> {
                 opened: true,
                 notice: not_whole(w.wallet.diverged()),
                 settled,
+                personalization: saved,
             },
         };
         self.number(&mut view.accounts);
@@ -1537,6 +1552,11 @@ impl<C: Connect> Worker<C> {
         // which reads as no order at all.
         view.accounts
             .sort_by_key(|r| (r.number.is_none(), r.number.unwrap_or(0)));
+        // The document's own order on top, where one is saved: the person's
+        // arrangement overrides the default, and the archive flags land
+        // with it.
+        let saved = view.personalization.clone();
+        personalization::merge(&mut view.accounts, &saved);
         Some(view)
     }
 
@@ -1631,6 +1651,7 @@ impl<C: Connect> Worker<C> {
                 scan_to,
             } => self.restore(id, account_index, scan_to),
             Command::Add => self.add(id),
+            Command::SavePersonalization { document } => self.save_personalization(document),
             Command::Discover { to } => self.discover(id, to),
             Command::NetworkStatus => self.network_status(id),
             Command::Networks => self.networks(id),
@@ -3188,6 +3209,49 @@ impl<C: Connect> Worker<C> {
             account: added_account,
             destination: added_account.destination(),
             opened,
+        }
+    }
+
+    /// Store the account personalization (`Command::SavePersonalization`):
+    /// the document's bytes into the open store's wallet-scoped metadata,
+    /// under the one key the wallet keeps there, as one ordinary commit. The
+    /// encoding is refused before any commit is asked for, so a document
+    /// past the metadata section's cap writes nothing. The reply's view
+    /// carries the document as the store holds it now; the session's
+    /// reconciled state is untouched, for the metadata write is one the
+    /// library keeps outside the accounts.
+    fn save_personalization(&mut self, document: Document) -> Reply {
+        let bytes = match personalization::encode(&document) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                return Reply::Refused(Refusal {
+                    kind: RefusalKind::OutOfRange,
+                    text: why.to_string(),
+                });
+            }
+        };
+        // A store without its wallet writes the same way: the metadata is
+        // the keystore's, not the reconciliation's.
+        let written = match &mut self.session {
+            Session::Locked => return Self::not_unlocked(),
+            Session::Store(s) => s.store.set_wallet_meta(personalization::META_KEY, &bytes),
+            Session::Wallet(w) => w.wallet.set_wallet_meta(personalization::META_KEY, &bytes),
+        };
+        match written {
+            Ok(_durable) => match self.view() {
+                Some(view) => Reply::PersonalizationSaved { view },
+                None => Self::not_unlocked(),
+            },
+            // A refusal the library made before anything was sealed -- a
+            // name out of rule, a section past its cap -- leaves the handle
+            // as it was. Anything else left it poisoned: a failed commit
+            // does, and the store is then closed once this answers, so
+            // unlocking it reads disk again.
+            Err(e @ Error::Range { .. }) => Reply::Refused(library(e)),
+            Err(e) => {
+                self.poisoned = true;
+                Reply::Refused(library(e))
+            }
         }
     }
 

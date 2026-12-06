@@ -707,6 +707,12 @@ pub struct WalletView {
     /// person's own Settle, whose reply says what it did. The interface shows
     /// its banner from this list rather than guessing from a change of state.
     pub settled: Vec<SettledAccount>,
+    /// The account personalization the store holds, as the store's metadata
+    /// has it ([`crate::personalization`]): the names, the order and the
+    /// archive states the person chose for their accounts, delivered with
+    /// every view. The rows this view carries are already ordered and
+    /// flagged by it; the names are read from it as rows are drawn.
+    pub personalization: crate::personalization::Document,
 }
 
 /// An account the worker settled on its own, with the library's page for the
@@ -816,6 +822,7 @@ mod tests {
             opened: false,
             notice: None,
             settled: Vec::new(),
+            personalization: crate::personalization::Document::default(),
         };
         // One account has no known balance: the sum of the others is not
         // the total.
@@ -1093,6 +1100,7 @@ mod tests {
             opened: true,
             notice: None,
             settled: Vec::new(),
+            personalization: crate::personalization::Document::default(),
         };
         let mut watch = Watch::default();
         watch.read_answer(&view, Reads::Every);
@@ -1209,6 +1217,7 @@ mod tests {
             opened: true,
             notice: None,
             settled: Vec::new(),
+            personalization: crate::personalization::Document::default(),
         };
         for own in [
             diverged(DivergenceKind::Unreachable),

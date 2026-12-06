@@ -109,7 +109,13 @@ zeroize = "1.9.0"
 # opening a store. The 0.2 line is the one `ring` uses; on Windows it calls
 # `BCryptGenRandom` with the system-preferred generator.
 getrandom = "0.2.17"
-# Dev-dependency: the fake node in wallet-core's tests reads the library's JSON.
+# The personalization document the keystore holds is encoded and decoded with
+# these. Both are already in the library's runtime graph, and `serde`'s derive
+# is already resolved, so they add no crate to any build; the fake node in
+# wallet-core's tests reads the library's JSON with `serde_json` too. The
+# dependency policy's one JSON rule stands: `preserve_order` stays off, so the
+# document's keys are written sorted.
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
 # Dev-dependencies of `crates/wallet-core/tests/policy.rs` only.

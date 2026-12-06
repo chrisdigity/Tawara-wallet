@@ -155,7 +155,7 @@ fn table<'a>(model: &'a Model, rows: &'a [AccountRow]) -> iced::widget::Column<'
         };
         let line = row![
             column![
-                t(name(account.id), ty::TABLE_NAME, color::TEXT_PRIMARY),
+                t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY),
                 t(kind(account), ty::TINY, color::TEXT_MUTED),
             ]
             .spacing(sp::S2)
@@ -227,7 +227,7 @@ fn account_item<'a>(model: &'a Model, account: &'a AccountRow) -> Element<'a, Me
     let mut item = column![
         row![
             column![
-                t(name(account.id), ty::TABLE_NAME, color::TEXT_PRIMARY),
+                t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY),
                 t(kind(account), ty::TINY, color::TEXT_MUTED),
             ]
             .spacing(sp::S2)

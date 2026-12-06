@@ -64,7 +64,7 @@ pub fn view<'a>(
     // The index is read one account at a time; naming the account being
     // checked keeps rows still to come from looking missing.
     if let Some(account) = model.activity_checking {
-        body.push(checking(compact, account));
+        body.push(checking(model, account));
     }
     let read = &model.activity;
     match &read.last {
@@ -122,13 +122,13 @@ pub fn view<'a>(
 }
 
 /// The line naming the account being read: "Checking account" and its name.
-fn checking<'a>(compact: bool, account: AccountId) -> Element<'a, Message> {
+fn checking<'a>(model: &'a Model, account: AccountId) -> Element<'a, Message> {
     ui::card_for(
-        compact,
+        model.compact(),
         row![
             icon::icon(Icon::Refresh, 16.0, 2.0, color::ACCENT),
             t(
-                format!("Checking account {}", name(account)),
+                format!("Checking account {}", name(model, account)),
                 ty::BODY_SMALL,
                 color::TEXT_SECONDARY,
             )
@@ -354,7 +354,7 @@ fn pending_row<'a>(
             row![
                 t(word, ty::NOTE, color::WARNING),
                 t(
-                    format!("· {}", name(account.id)),
+                    format!("· {}", name(model, account.id)),
                     ty::NOTE,
                     color::TEXT_SECONDARY
                 ),
@@ -382,8 +382,12 @@ fn pending_row<'a>(
             ]
             .spacing(sp::S2)
             .width(Length::FillPortion(7)),
-            t(name(account.id), ty::TABLE_BODY, color::TEXT_SECONDARY)
-                .width(Length::FillPortion(4)),
+            t(
+                name(model, account.id),
+                ty::TABLE_BODY,
+                color::TEXT_SECONDARY
+            )
+            .width(Length::FillPortion(4)),
             container(t("not kept", ty::TABLE_BODY, color::TEXT_MUTED))
                 .width(Length::FillPortion(4))
                 .align_x(Alignment::End),
@@ -410,7 +414,7 @@ fn when(model: &Model, r: &Row<'_>) -> String {
 /// One of the index's rows. On a phone it is three lines: the title and the
 /// amount, the date and the account, and the detail.
 fn index_row<'a>(model: &'a Model, r: &Row<'a>, selected: bool) -> Element<'a, Message> {
-    let (title, detail) = describe(r);
+    let (title, detail) = describe(model, r);
     let (amount, ink) = amount(r, model.prefs.unit);
     let content: Element<'a, Message> = if model.compact() {
         column![
@@ -424,7 +428,7 @@ fn index_row<'a>(model: &'a Model, r: &Row<'a>, selected: bool) -> Element<'a, M
             .spacing(sp::S12)
             .align_y(Alignment::Center),
             t(
-                format!("{} · {}", when(model, r), name(r.account)),
+                format!("{} · {}", when(model, r), name(model, r.account)),
                 ty::NOTE,
                 color::TEXT_SECONDARY
             ),
@@ -441,7 +445,12 @@ fn index_row<'a>(model: &'a Model, r: &Row<'a>, selected: bool) -> Element<'a, M
             ]
             .spacing(sp::S2)
             .width(Length::FillPortion(7)),
-            t(name(r.account), ty::TABLE_BODY, color::TEXT_SECONDARY).width(Length::FillPortion(4)),
+            t(
+                name(model, r.account),
+                ty::TABLE_BODY,
+                color::TEXT_SECONDARY
+            )
+            .width(Length::FillPortion(4)),
             container(
                 t(amount, ty::TABLE_AMOUNT, ink)
                     .wrapping(Wrapping::WordOrGlyph)
@@ -469,9 +478,9 @@ fn index_row<'a>(model: &'a Model, r: &Row<'a>, selected: bool) -> Element<'a, M
 
 /// A party for display: an account by its shortened destination, a ledger
 /// address labelled as one, anything else as the node sent it.
-pub(super) fn party(op: &OperationView) -> String {
+pub(super) fn party(model: &Model, op: &OperationView) -> String {
     match &op.party {
-        Party::Account(id) => name(*id),
+        Party::Account(id) => name(model, *id),
         Party::Ledger(hex) => format!("ledger address {}", short(hex)),
         Party::Other(text) if text.is_empty() => "—".to_owned(),
         Party::Other(text) => text.clone(),
@@ -480,25 +489,25 @@ pub(super) fn party(op: &OperationView) -> String {
 
 /// A row's title and subtitle: the counterparty, and the references the node
 /// sent, or the transaction id when it sent none.
-pub(super) fn describe(r: &Row<'_>) -> (String, String) {
+pub(super) fn describe(model: &Model, r: &Row<'_>) -> (String, String) {
     let payees: Vec<&OperationView> = r.payees().collect();
     let title = match r.kind {
-        Kind::Sent if payees.len() == 1 => format!("Sent to {}", party(payees[0])),
+        Kind::Sent if payees.len() == 1 => format!("Sent to {}", party(model, payees[0])),
         Kind::Sent => format!("Batch send · {} destinations", payees.len()),
         Kind::Received => match r.payers().next() {
-            Some(from) => format!("Received from {}", party(from)),
+            Some(from) => format!("Received from {}", party(model, from)),
             None => "Received".to_owned(),
         },
         Kind::Own => match (payees.as_slice(), r.payers().next()) {
             // Seen from the account it left: to the store's other account.
-            ([to], _) => format!("{} → {}", name(r.account), party(to)),
+            ([to], _) => format!("{} → {}", name(model, r.account), party(model, to)),
             // To several of the store's accounts at once: the amount is
             // theirs together, so no one of them is named for it.
             ([_, _, ..], _) => {
                 format!("Batch between own accounts · {} destinations", payees.len())
             }
             // Only the receiving side is in the index's answer.
-            ([], Some(from)) => format!("{} → {}", party(from), name(r.account)),
+            ([], Some(from)) => format!("{} → {}", party(model, from), name(model, r.account)),
             ([], None) => "Between own accounts".to_owned(),
         },
         Kind::Reward => "Mining reward".to_owned(),
@@ -508,8 +517,8 @@ pub(super) fn describe(r: &Row<'_>) -> (String, String) {
     let detail = if r.kind == Kind::Own && payees.len() > 1 {
         format!(
             "From {} to {}",
-            name(r.account),
-            listed(payees.iter().map(|o| party(o)))
+            name(model, r.account),
+            listed(payees.iter().map(|o| party(model, o)))
         )
     } else if r.kind == Kind::Own {
         "Between own accounts".to_owned()
@@ -557,7 +566,7 @@ pub(super) fn amount(r: &Row<'_>, unit: AmountUnit) -> (String, iced::Color) {
 fn detail<'a>(model: &'a Model, r: &Row<'a>) -> Element<'a, Message> {
     let compact = model.compact();
     let unit = model.prefs.unit;
-    let (title, _) = describe(r);
+    let (title, _) = describe(model, r);
     let (figure, ink) = amount(r, unit);
     let mut card = column![
         row![
@@ -616,7 +625,7 @@ fn detail<'a>(model: &'a Model, r: &Row<'a>) -> Element<'a, Message> {
                 .style(theme::button(theme::Button::Link))
                 .on_press(WalletMsg::Open(To::Tag(*id)).into())
                 .into(),
-                _ => t(party(op), ty::MONO_SMALL, color::TEXT_PRIMARY)
+                _ => t(party(model, op), ty::MONO_SMALL, color::TEXT_PRIMARY)
                     .wrapping(Wrapping::WordOrGlyph)
                     .into(),
             };
@@ -673,7 +682,7 @@ fn detail<'a>(model: &'a Model, r: &Row<'a>) -> Element<'a, Message> {
     card = card
         .push(fact("Transaction id", r.tx.id.clone(), true, compact))
         .push(fact("Block", confirmations, false, compact))
-        .push(fact("Account", name(r.account), false, compact));
+        .push(fact("Account", name(model, r.account), false, compact));
     let fee = r.tx.fee();
     if fee > 0 {
         card = card.push(fact(
@@ -848,7 +857,7 @@ mod tests {
     /// The line a row's date and account are drawn as on a phone: the one
     /// text that names the row.
     fn stamp(model: &Model, r: &Row<'_>) -> String {
-        format!("{} · {}", when(model, r), name(r.account))
+        format!("{} · {}", when(model, r), name(model, r.account))
     }
 
     #[test]
@@ -991,7 +1000,7 @@ mod tests {
         let histories = sample::activity();
         let rows = history::rows(&histories);
         let drawn = texts(screens::view(&model), (1440.0, 1160.0));
-        let at = middle(lies(&drawn, &describe(&rows[1]).0));
+        let at = middle(lies(&drawn, &describe(&model, &rows[1]).0));
         let mut driver = Driver::new(screens::view(&model), (1440, 1160));
         let (messages, _, _) =
             driver.send(&[mouse_move(at.x, at.y), mouse_press(), mouse_release()]);
@@ -1082,6 +1091,9 @@ mod tests {
     #[test]
     fn a_transfer_to_several_own_accounts_names_none_of_them_for_the_whole() {
         use OperationKind::{Destination, Source};
+        // No account is named: the descriptions read the shortened
+        // destinations, as they always have.
+        let model = sample_model(Page::Activity(ActivityPage::default()));
         let [a, b, c] = [0xa1, 0xb2, 0xc3].map(|n| AccountId::from_tag([n; 20]));
         // A pays B 10 and C 20, with 5 back as change.
         let batch = TransactionView {
@@ -1099,11 +1111,16 @@ mod tests {
         let rows = history::rows(&histories);
         assert_eq!(rows.len(), 1, "listed once, from the account it left");
         assert_eq!((rows[0].kind, rows[0].amount), (Kind::Own, 30));
-        let (title, detail) = describe(&rows[0]);
+        let (title, detail) = describe(&model, &rows[0]);
         assert_eq!(title, "Batch between own accounts · 2 destinations");
         assert_eq!(
             detail,
-            format!("From {} to {} and {}", name(a), name(b), name(c))
+            format!(
+                "From {} to {} and {}",
+                name(&model, a),
+                name(&model, b),
+                name(&model, c)
+            )
         );
 
         // To one of them, the arrow names it.
@@ -1118,8 +1135,8 @@ mod tests {
         };
         let histories = [history(a, &single), history(b, &single)];
         let rows = history::rows(&histories);
-        let (title, detail) = describe(&rows[0]);
-        assert_eq!(title, format!("{} → {}", name(a), name(b)));
+        let (title, detail) = describe(&model, &rows[0]);
+        assert_eq!(title, format!("{} → {}", name(&model, a), name(&model, b)));
         assert_eq!(detail, "Between own accounts");
     }
 

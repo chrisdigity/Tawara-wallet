@@ -55,10 +55,10 @@ fn block_link<'a>(index: u64, face: ui::Type) -> Element<'a, Message> {
 
 /// Who an operation names, as a link to the account's page when it names
 /// one; a ledger address is not an account to look up, nor a destination.
-fn party_link<'a>(op: &OperationView, face: ui::Type) -> Element<'a, Message> {
+fn party_link<'a>(model: &'a Model, op: &OperationView, face: ui::Type) -> Element<'a, Message> {
     match &op.party {
-        Party::Account(id) => link(name(*id), face, open(To::Tag(*id))),
-        _ => t(party(op), face, color::TEXT_SECONDARY).into(),
+        Party::Account(id) => link(name(model, *id), face, open(To::Tag(*id))),
+        _ => t(party(model, op), face, color::TEXT_SECONDARY).into(),
     }
 }
 
@@ -382,7 +382,7 @@ fn tx_stacked<'a>(
         .iter()
         .find(|o| o.kind == OperationKind::Source)
     {
-        Some(op) => party_link(op, ty::MONO_SMALL),
+        Some(op) => party_link(model, op, ty::MONO_SMALL),
         None => t("—", ty::MONO_SMALL, color::TEXT_MUTED).into(),
     };
     let under = row![
@@ -1114,7 +1114,7 @@ fn queued<'a>(model: &'a Model, r: &'a explorer::PendingRow, n: usize) -> Elemen
         .iter()
         .find(|o| o.kind == OperationKind::Source)
     {
-        Some(op) => party_link(op, ty::MONO_SMALL),
+        Some(op) => party_link(model, op, ty::MONO_SMALL),
         None => t("—", ty::MONO_SMALL, color::TEXT_MUTED).into(),
     };
     table_row(vec![
@@ -1414,12 +1414,15 @@ fn block_body<'a>(
                 ty::MONO_SMALL,
                 open(To::Tag(*id)),
             ),
-            _ => mono(party(&OperationView {
-                kind: OperationKind::Reward,
-                party: r.to.clone(),
-                amount: 0,
-                memo: String::new(),
-            })),
+            _ => mono(party(
+                model,
+                &OperationView {
+                    kind: OperationKind::Reward,
+                    party: r.to.clone(),
+                    amount: 0,
+                    memo: String::new(),
+                },
+            )),
         };
         facts = facts.push(fact("Validator", miner));
     }
@@ -1550,7 +1553,7 @@ fn spend_row<'a>(model: &'a Model, n: usize, tx: &'a TransactionView) -> Element
         .iter()
         .find(|o| o.kind == OperationKind::Source)
     {
-        Some(op) => party_link(op, ty::MONO_SMALL),
+        Some(op) => party_link(model, op, ty::MONO_SMALL),
         None => t("—", ty::MONO_SMALL, color::TEXT_MUTED).into(),
     };
     let line = table_row(vec![
@@ -1626,7 +1629,7 @@ pub fn tag<'a>(model: &'a Model, page: &'a WalletPage, tp: &'a TagPage) -> Eleme
             .into(),
         );
     }
-    let mut body = vec![crumbs(model.compact(), "Accounts", name(account))];
+    let mut body = vec![crumbs(model.compact(), "Accounts", name(model, account))];
     match &tp.read {
         Some(view) => body.extend(tag_body(model, page, tp, view, own)),
         None => body.push(ui::card_for(model.compact(), ui::helper("Reading the account…")).into()),
@@ -1846,7 +1849,7 @@ fn tag_history<'a>(
         );
     }
     for (n, tx) in h.transactions.iter().enumerate() {
-        let (who, reference) = counterparty(tx, account);
+        let (who, reference) = counterparty(model, tx, account);
         let net = tx.net(account);
         let figure = ui::amount(net.unsigned_abs(), unit);
         let (amount, ink) = match net {
@@ -1946,7 +1949,11 @@ fn tag_history<'a>(
 /// Who a transaction moved value with, for `account`, and the references
 /// on what reached it or what it paid: the payer of a payment received;
 /// the payee of a spend, or how many it paid.
-fn counterparty<'a>(tx: &'a TransactionView, account: AccountId) -> (Element<'a, Message>, String) {
+fn counterparty<'a>(
+    model: &'a Model,
+    tx: &'a TransactionView,
+    account: AccountId,
+) -> (Element<'a, Message>, String) {
     let more = |n: usize| {
         if n > 1 {
             format!(" +{}", n - 1)
@@ -1974,7 +1981,7 @@ fn counterparty<'a>(tx: &'a TransactionView, account: AccountId) -> (Element<'a,
     let paid_out = tx.net(account) < 0 || payers.is_empty();
     if paid_out && !payees.is_empty() {
         let who: Element<'a, Message> = if payees.len() == 1 {
-            party_link(payees[0], ty::MONO_SMALL)
+            party_link(model, payees[0], ty::MONO_SMALL)
         } else {
             t(
                 format!("{} destinations", payees.len()),
@@ -1990,9 +1997,9 @@ fn counterparty<'a>(tx: &'a TransactionView, account: AccountId) -> (Element<'a,
         .filter(|o| o.party == Party::Account(account))
         .collect();
     let who: Element<'a, Message> = match payers.first() {
-        Some(op) if payers.len() == 1 => party_link(op, ty::MONO_SMALL),
+        Some(op) if payers.len() == 1 => party_link(model, op, ty::MONO_SMALL),
         Some(op) => row![
-            party_link(op, ty::MONO_SMALL),
+            party_link(model, op, ty::MONO_SMALL),
             t(more(payers.len()), ty::MONO_SMALL, color::TEXT_MUTED)
         ]
         .into(),
@@ -2066,7 +2073,7 @@ pub fn transaction<'a>(
         }
         let mut list = column![ui::section_label(title)].spacing(sp::S10);
         for op in ops {
-            let mut who = column![party_link(op, ty::MONO_SMALL)].spacing(sp::S2);
+            let mut who = column![party_link(model, op, ty::MONO_SMALL)].spacing(sp::S2);
             if ours(model, Some(&op.party)) {
                 who = who.push(t("this keystore's account", ty::TINY, color::ACCENT));
             }

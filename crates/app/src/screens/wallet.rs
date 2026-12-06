@@ -530,7 +530,7 @@ pub fn kept_after_stop(model: &Model) -> Option<Element<'_, Message>> {
         };
         let copied = kept.copied;
         let details = column![
-            t(name(sent.from), ty::ROW_TITLE, color::TEXT_PRIMARY),
+            t(name(model, sent.from), ty::ROW_TITLE, color::TEXT_PRIMARY),
             t(what, ty::MONO_SMALL, color::TEXT_MUTED),
         ]
         .spacing(sp::S2);
@@ -732,14 +732,23 @@ fn destination(id: AccountId) -> String {
     id.destination().unwrap_or_else(|| id.hex())
 }
 
-/// An account's name: its destination's first and last six characters.
-fn name(id: AccountId) -> String {
-    short(&destination(id))
+/// An account's name: the one the person chose for it, in the store's
+/// personalization, or — when they have not named it — its destination's
+/// first and last six characters, as it has always read. The document is
+/// keyed by the derivation index, the number the row carries.
+fn name(model: &Model, id: AccountId) -> String {
+    model
+        .wallet
+        .as_ref()
+        .and_then(|w| w.accounts.iter().find(|row| row.id == id))
+        .and_then(|row| row.number)
+        .and_then(|index| model.personalization.name(index))
+        .map_or_else(|| short(&destination(id)), str::to_owned)
 }
 
 /// A destination shortened to its first and last six characters
 /// ("9xQmT4…3cYdAf").
-fn short(destination: &str) -> String {
+pub(crate) fn short(destination: &str) -> String {
     let chars: Vec<char> = destination.chars().collect();
     if chars.len() <= 14 {
         return destination.to_owned();
@@ -856,7 +865,7 @@ fn account_choice<'a>(
             // The phone: the name, the destination, then the balance.
             container(
                 column![
-                    t(name(id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
+                    t(name(model, id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
                     t(destination(id), ty::MONO_TINY, color::TEXT_MUTED)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                     t(balance, ty::TABLE_AMOUNT, color::TEXT_PRIMARY),
@@ -870,7 +879,7 @@ fn account_choice<'a>(
             container(
                 row![
                     column![
-                        t(name(id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
+                        t(name(model, id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
                         t(destination(id), ty::MONO_TINY, color::TEXT_MUTED)
                             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                     ]

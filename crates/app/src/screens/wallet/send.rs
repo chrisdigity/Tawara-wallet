@@ -232,7 +232,11 @@ fn spendable_of(model: &Model) -> Vec<AccountId> {
 /// Why no spend can be laid out from the account chosen: it is `blocked`, the
 /// account asked for, which cannot spend now, or none can (`none_can`). `None`
 /// when a spend can be laid out.
-fn cannot_spend<'a>(blocked: Option<AccountId>, none_can: bool) -> Option<Element<'a, Message>> {
+fn cannot_spend<'a>(
+    model: &'a Model,
+    blocked: Option<AccountId>,
+    none_can: bool,
+) -> Option<Element<'a, Message>> {
     if let Some(id) = blocked {
         Some(ui::warning_callout(
             "The account chosen cannot spend now",
@@ -240,7 +244,7 @@ fn cannot_spend<'a>(blocked: Option<AccountId>, none_can: bool) -> Option<Elemen
                 "{} spends once the wallet has reconciled it on opening and it is in sync; an \
                  account set aside when the wallet opened spends again after Refresh. Choose \
                  another account, or Refresh the wallet first.",
-                name(id)
+                name(model, id)
             ),
         ))
     } else if none_can {
@@ -261,7 +265,7 @@ fn compose<'a>(model: &'a Model, page: &'a WalletPage, s: &'a SendPage) -> Eleme
     // chosen, and the page says why, rather than spending from another.
     let blocked = s.from.filter(|f| !spendable.contains(f));
     let mut form = column![ui::section_label("From account")].spacing(sp::S12);
-    if let Some(callout) = cannot_spend(blocked, spendable.is_empty()) {
+    if let Some(callout) = cannot_spend(model, blocked, spendable.is_empty()) {
         form = form.push(callout);
     }
     if !spendable.is_empty() {
@@ -467,7 +471,7 @@ fn to_page<'a>(
     if let Some(id) = s.from {
         let mut line = row![
             column![
-                t(name(id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
+                t(name(model, id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
                 t(destination(id), ty::MONO_TINY, color::TEXT_MUTED)
                     .wrapping(Wrapping::WordOrGlyph),
             ]
@@ -489,7 +493,7 @@ fn to_page<'a>(
         }
         from = from.push(line);
     }
-    if let Some(callout) = cannot_spend(blocked, spendable.is_empty()) {
+    if let Some(callout) = cannot_spend(model, blocked, spendable.is_empty()) {
         from = from.push(callout);
     }
     if page.choosing {
@@ -716,7 +720,7 @@ fn amount_page<'a>(
             .then(|| Message::Wallet(WalletMsg::Review)),
     )]
     .spacing(sp::S16);
-    if let Some(callout) = cannot_spend(blocked, spendable.is_empty()) {
+    if let Some(callout) = cannot_spend(model, blocked, spendable.is_empty()) {
         next = next.push(callout);
     }
     for part in beside(model, page) {
@@ -1434,7 +1438,7 @@ pub fn resign<'a>(
         "Re-sign",
         format!(
             "The spend reserved from {}, signed again and submitted.",
-            name(r.account)
+            name(model, r.account)
         ),
         Vec::new(),
         vec![pair(
@@ -1606,6 +1610,7 @@ mod tests {
             open: Default::default(),
             expanded: None,
             choosing: false,
+            edit: None,
         };
         let s = SubmitPage::default();
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
@@ -2135,6 +2140,21 @@ mod tests {
     }
 
     #[test]
+    fn a_named_account_is_drawn_by_its_name_in_the_from_picker() {
+        let mut model = desktop_at(compose(typed()), 1440.0);
+        let second = accounts()[1];
+        model.wallet = Some(two_can_spend());
+        model
+            .personalization
+            .set_name(0, Some("Savings".to_owned()));
+        let drawn: Vec<String> = drawn_on(&model).into_iter().map(|(text, _)| text).collect();
+        assert!(drawn.iter().any(|text| text == "Savings"), "{drawn:?}");
+        // The account with no name reads as it always has.
+        let unnamed = super::super::short(&second.destination().expect("an address"));
+        assert!(drawn.iter().any(|text| text == &unnamed), "{drawn:?}");
+    }
+
+    #[test]
     fn change_is_drawn_only_when_another_account_can_spend_and_opens_the_list() {
         let one = phone_at(
             stage_page(SendStage::To(BTreeMap::new()), typed()),
@@ -2153,7 +2173,7 @@ mod tests {
         let shut = drawn_on(&two);
         assert!(has(&shut, "Change"), "{shut:?}");
         assert!(
-            !has(&shut, &name(accounts()[1])),
+            !has(&shut, &name(&two, accounts()[1])),
             "the list is shut: {shut:?}"
         );
 
@@ -2180,7 +2200,7 @@ mod tests {
         let open = choosing(two, true);
         let drawn = drawn_on(&open);
         assert!(
-            has(&drawn, &name(accounts()[1])),
+            has(&drawn, &name(&open, accounts()[1])),
             "the list is open: {drawn:?}"
         );
         let messages = press(&open, at(&drawn, "Change"));
@@ -2193,7 +2213,7 @@ mod tests {
         );
 
         // Picking the second account chooses it.
-        let messages = press(&open, at(&drawn, &name(accounts()[1])));
+        let messages = press(&open, at(&drawn, &name(&open, accounts()[1])));
         assert!(
             matches!(messages.as_slice(), [Message::Wallet(WalletMsg::From(id))] if *id == accounts()[1]),
             "{messages:?}"
@@ -2216,7 +2236,7 @@ mod tests {
         let shut = drawn_on(&model);
         assert!(has(&shut, "Change"), "{shut:?}");
         assert!(
-            !has(&shut, &name(accounts()[0])),
+            !has(&shut, &name(&model, accounts()[0])),
             "the list is shut: {shut:?}"
         );
 

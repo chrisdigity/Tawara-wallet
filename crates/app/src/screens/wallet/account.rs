@@ -91,7 +91,7 @@ pub fn view<'a>(
         model,
         page,
         "Account",
-        format!("{} · {}", name(account.id), kind(account)),
+        format!("{} · {}", name(model, account.id), kind(account)),
         header,
         body,
     )
@@ -488,6 +488,46 @@ mod tests {
         };
         assert_eq!(drawn(landed), 1, "Settle, the fallback");
         assert_eq!(drawn(dead), 2, "no Settle");
+    }
+
+    #[test]
+    fn a_named_account_reads_its_name_and_an_unnamed_one_its_destination() {
+        // The page's title line names the account: by the name the person
+        // chose, or — when they have not — by its shortened destination, as
+        // it always has. The origin line is unaffected.
+        let wallet = sample::wallet_view();
+        let accounts = wallet.accounts.clone();
+        let named = wallet.clone();
+        let mut model = phone(named.clone(), accounts[0].id, None);
+        model
+            .personalization
+            .set_name(accounts[0].number.expect("a numbered account"), Some("Savings".to_owned()));
+        let drawn: Vec<String> = texts(crate::screens::view(&model), (360.0, 1200.0))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert!(
+            drawn.iter().any(|line| line.contains("Savings")),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|line| line.contains("Recovery phrase")),
+            "the origin line is unaffected: {drawn:?}"
+        );
+
+        // Un-named: the shortened destination, exactly as before.
+        let unnamed = super::super::short(&accounts[0].id.destination().expect("an address"));
+        let drawn: Vec<String> = texts(
+            crate::screens::view(&phone(named, accounts[0].id, None)),
+            (360.0, 1200.0),
+        )
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+        assert!(
+            drawn.iter().any(|line| line.contains(&unnamed)),
+            "{drawn:?}"
+        );
     }
 
     #[test]

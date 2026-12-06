@@ -190,6 +190,17 @@ pub enum Command {
     /// [`crate::Reply::Added`]; an account the store already holds is
     /// refused as a reply, and nothing was written twice.
     Add,
+    /// Store the account personalization the interface settled on: one
+    /// versioned document, written to the open store's wallet-scoped
+    /// metadata under the one key the wallet keeps there. It needs an open
+    /// store (the key the metadata is sealed with) and answers with
+    /// [`crate::Reply::PersonalizationSaved`], whose view carries the
+    /// document as the store holds it now. A document whose bytes would
+    /// not fit the metadata section's cap is refused before anything is
+    /// written, and nothing was written twice.
+    SavePersonalization {
+        document: crate::personalization::Document,
+    },
     /// Ask the node about derived accounts `0..=to`, `to` from 1 to
     /// [`crate::DISCOVER_MAX_TO`] as at the command line; nothing is
     /// written. A cancel stops it between two requests, and it then reports

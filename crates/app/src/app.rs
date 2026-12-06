@@ -27,6 +27,7 @@ use tawara_wallet_core::explorer::{
     AccountHistory, BlockAt, BlocksView, ChainView, ExplorerRefusal, MempoolView, PendingView,
 };
 use tawara_wallet_core::location::{self, Environment, Platform};
+use tawara_wallet_core::personalization::{Document, EditAccounts};
 use tawara_wallet_core::preferences::{self, DeviceUnlock, Preferences};
 use tawara_wallet_core::store_identifier;
 use tawara_wallet_core::view::{AccountId, AccountState, Reads, SettledAccount, WalletView, Watch};
@@ -38,11 +39,11 @@ use zeroize::Zeroizing;
 
 pub use wallet::{
     AccountPage, ActivityPage, AddAccountPage, AutoAdd, BLOCK_ROWS, BlockPage, DestinationRow,
-    Done, ExplorerPage, FormOf, Level, Missed, Page, QueuePage, ReceivePage, RecoveryPage,
-    RefusedField, Remedy, ReportKey, ResignPage, SEARCH_FURTHER_TO, SHARED, Scanning, SendPage,
-    SendStage, SentPage, SettingsPage, Signed, SpendForm, StakePage, StakeVerb, SubmitMode,
-    SubmitPage, TagPage, To, TransactionPage, WalletMsg, memo_ok, memos_ok, movement_transaction,
-    remedy, spend_request,
+    Done, ExplorerPage, FormOf, Level, Missed, Page, QueuePage,
+    ReceivePage, RecoveryPage, RefusedField, Remedy, ReportKey, ResignPage, SEARCH_FURTHER_TO,
+    SHARED, Scanning, SendPage, SendStage, SentPage, SettingsPage, Signed, SpendForm, StakePage,
+    StakeVerb, SubmitMode, SubmitPage, TagPage, To, TransactionPage, WalletMsg, memo_ok, memos_ok,
+    movement_transaction, remedy, spend_request,
 };
 
 /// How often a poll asks the node about an account [`Watch::asks`] names: one
@@ -358,6 +359,12 @@ pub struct Model {
     /// The camera's latest frame, where the application draws the scanner's
     /// preview.
     pub scan_preview: Option<iced::widget::image::Handle>,
+    /// The personalization the open store holds: the names and order the
+    /// person chose for their accounts, one versioned document in the
+    /// store's own metadata (`tawara_wallet_core::personalization`),
+    /// delivered with every view. With no document, or one that cannot be
+    /// read, it is the defaults: every account renders as before.
+    pub personalization: Document,
 }
 
 /// A password copied for the device unlock's offer. Its `Debug` prints nothing
@@ -711,6 +718,11 @@ pub struct WalletPage {
     /// the From line, by "Change". A page is replaced when it is left, so the
     /// list closes then.
     pub choosing: bool,
+    /// The accounts in edit mode, when it is open: the names and the order
+    /// being staged, not yet saved. Opened by the pencil beside "Add
+    /// account", saved once by Done, discarded by Cancel — and discarded by
+    /// leaving the page, which replaces it.
+    pub edit: Option<EditAccounts>,
 }
 
 /// Text typed into a secret field, on its way into the model. Its `Debug`
@@ -969,6 +981,10 @@ enum Purpose {
     /// The Add account page's one-click add: the next account, stored before
     /// it is funded. One at a time, like every command the screen waits on.
     Add,
+    /// Edit mode's Done: the staged document saved to the store's metadata.
+    /// Its answer is applied where it was asked for, and a refusal keeps the
+    /// staging with the reason.
+    EditSave,
     PlanSend,
     ConfirmSend,
     DiscardPlan,
@@ -1047,6 +1063,7 @@ impl Purpose {
                 | Purpose::Discover
                 | Purpose::Restore
                 | Purpose::Add
+                | Purpose::EditSave
                 | Purpose::PlanSend
                 | Purpose::ConfirmSend
                 | Purpose::PlanStake
@@ -1070,6 +1087,7 @@ impl Purpose {
                 | Purpose::Discover
                 | Purpose::Restore
                 | Purpose::Add
+                | Purpose::EditSave
                 | Purpose::PlanSend
                 | Purpose::ConfirmSend
                 | Purpose::DiscardPlan
@@ -1384,6 +1402,7 @@ impl Model {
             balance_why: String::new(),
             memo_focus: None,
             movement_lookup: None,
+            personalization: Document::default(),
         };
         if let Some(dir) = model.store_to_open() {
             model.screen = Screen::Unlock(UnlockForm {
@@ -1392,6 +1411,17 @@ impl Model {
             });
         }
         model
+    }
+
+    /// The store's view, as the application holds it: the personalization
+    /// the view carries is the store's, delivered with every reply, and the
+    /// rows it carries are already ordered and flagged by it. The names the
+    /// document holds are read from it as rows are drawn. Every reply that
+    /// replaces the store's view goes through here, so a custom order holds
+    /// on every surface and survives each answer.
+    pub(crate) fn set_wallet(&mut self, view: WalletView) {
+        self.personalization = view.personalization.clone();
+        self.wallet = Some(view);
     }
 
     /// Notes each account whose known balance changed since it was last
@@ -3114,7 +3144,7 @@ impl App {
                 };
                 m.prefs.node = Some(url);
                 if let Some(v) = view {
-                    m.wallet = Some(v);
+                    m.set_wallet(v);
                 }
                 let back = match &m.screen {
                     Screen::Node(f) if form => Some(f.back),
@@ -3238,7 +3268,7 @@ impl App {
                 m.pending = Explored::default();
                 m.prefs.node = None;
                 if let Some(v) = view {
-                    m.wallet = Some(v);
+                    m.set_wallet(v);
                 }
                 // The address typed, and what was said of the last try, are
                 // about a node no longer wanted, so both are cleared on the two
@@ -3367,7 +3397,7 @@ impl App {
                 Reply::Reconciled {
                     opened: Ok(view), ..
                 },
-            ) => self.model.wallet = Some(view),
+            ) => self.model.set_wallet(view),
             (Purpose::Resync(account), other) => {
                 trace(|| format!("resync not made: {} {other:?}", account.hex()));
             }
@@ -3419,7 +3449,7 @@ impl App {
         self.remember(&view.dir);
         let m = &mut self.model;
         let _ = m.leave();
-        m.wallet = Some(view);
+        m.set_wallet(view);
         m.resynced.clear();
         m.screen = Screen::Wallet(WalletPage::default());
         self.ask_tip();
@@ -12874,5 +12904,228 @@ mod tests {
             app.model.device_note.is_none(),
             "a password unlock starts afresh"
         );
+    }
+
+    // --- The personalization the store holds: edit mode and its save. ---
+
+    /// The sample store as an unlock answered it, held from `dir`, with no
+    /// worker behind it: nothing here asks a node or touches a store. The
+    /// personalization the store holds is what the reply's view carries;
+    /// `holding` is the document the store reads.
+    fn store_holding(dir: &Path, holding: Document) -> App {
+        let mut view = tawara_wallet_core::sample::wallet_view();
+        view.dir = dir.to_path_buf();
+        // The view is what the worker delivers: its rows already read by
+        // the document the store holds.
+        tawara_wallet_core::personalization::merge(&mut view.accounts, &holding);
+        view.personalization = holding;
+        let mut app = App {
+            model: Model::new(Preferences::default(), None),
+            worker: None,
+            prefs_path: None,
+            touches: std::cell::Cell::default(),
+        };
+        let _ = app.on_reply(Purpose::Unlock, Reply::Unlocked(view));
+        app
+    }
+
+    /// A store holding nothing the person chose: every account at the
+    /// defaults.
+    fn store_at(dir: &Path) -> App {
+        store_holding(dir, Document::default())
+    }
+
+    /// The accounts the open store holds, in the order they are drawn.
+    fn accounts_of(app: &App) -> Vec<AccountId> {
+        app.model
+            .wallet
+            .as_ref()
+            .expect("the store is open")
+            .accounts
+            .iter()
+            .map(|row| row.id)
+            .collect()
+    }
+
+    /// The text the screen draws, whole.
+    fn drawn_texts(app: &App) -> Vec<String> {
+        crate::harness::texts(crate::screens::view(&app.model), (1440.0, 1200.0))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
+    }
+
+    /// The document the open staging builds over what the store holds: what
+    /// Done sends, as the worker would receive it.
+    fn staged_document(app: &App) -> Document {
+        let page = wallet_page(app);
+        let draft = page.edit.as_ref().expect("edit mode is open");
+        draft.done(&app.model.personalization)
+    }
+
+    #[test]
+    fn edit_mode_stages_a_copy_and_cancel_writes_nothing() {
+        let scratch = Scratch::new("edit-cancel");
+        let dir = scratch.0.join("store");
+        let mut app = store_at(&dir);
+        let held = accounts_of(&app);
+
+        wallet(&mut app, WalletMsg::EditOpen);
+        // Every account that carries a derivation index is staged, in the
+        // order it is drawn. An imported account carries no index, so it is
+        // not staged: personalization keys on the derivation index.
+        let numbered: Vec<AccountId> = app
+            .model
+            .wallet
+            .as_ref()
+            .expect("the store is open")
+            .accounts
+            .iter()
+            .filter(|row| row.number.is_some())
+            .map(|row| row.id)
+            .collect();
+        let staged: Vec<AccountId> = wallet_page(&app)
+            .edit
+            .as_ref()
+            .expect("edit mode is open")
+            .rows
+            .iter()
+            .map(|row| row.account)
+            .collect();
+        assert_eq!(staged, numbered, "every numbered account is staged");
+
+        wallet(&mut app, WalletMsg::EditName(0, "Savings".to_owned()));
+        wallet(&mut app, WalletMsg::EditDown(0));
+        // The staged rows moved, and nothing was written: the store holds
+        // what it held.
+        let mut moved = numbered.clone();
+        moved.swap(0, 1);
+        let staged: Vec<AccountId> = wallet_page(&app)
+            .edit
+            .as_ref()
+            .expect("edit mode is open")
+            .rows
+            .iter()
+            .map(|row| row.account)
+            .collect();
+        assert_eq!(staged, moved, "the staged order moved with the swap");
+        assert_eq!(app.model.personalization, Document::default());
+
+        wallet(&mut app, WalletMsg::EditCancel);
+        assert!(wallet_page(&app).edit.is_none());
+        assert_eq!(accounts_of(&app), held, "the rows are as they were");
+    }
+
+    #[test]
+    fn a_save_that_answers_applies_the_document_and_closes_edit_mode() {
+        let scratch = Scratch::new("edit-done");
+        let dir = scratch.0.join("store");
+        let mut app = store_at(&dir);
+        let held = accounts_of(&app);
+        let (first, second, third) = (held[0], held[1], held[2]);
+
+        wallet(&mut app, WalletMsg::EditOpen);
+        // A name typed, and the second account moved to the top of the
+        // list: what Done sends is one document holding both.
+        wallet(
+            &mut app,
+            WalletMsg::EditName(0, "  Savings\u{7} ".to_owned()),
+        );
+        wallet(&mut app, WalletMsg::EditUp(1));
+        let document = staged_document(&app);
+        // Done cleans the name as it lands it: what the document holds is
+        // what the store would.
+        assert_eq!(document.name(0), Some("Savings"));
+        assert_eq!(document.order, vec![1, 0]);
+
+        // The save answered: the document the store now holds is applied,
+        // and edit mode is closed. The view is what the worker delivers:
+        // its rows already read by the document.
+        let mut view = tawara_wallet_core::sample::wallet_view();
+        view.dir = dir.clone();
+        tawara_wallet_core::personalization::merge(&mut view.accounts, &document);
+        view.personalization = document.clone();
+        let _ = app.on_reply(Purpose::EditSave, Reply::PersonalizationSaved { view });
+        assert_eq!(app.model.personalization, document);
+        assert!(wallet_page(&app).edit.is_none());
+        // The rows read in the saved order, on every surface, and the
+        // Account column reads the name.
+        assert_eq!(accounts_of(&app), vec![second, first, third]);
+        assert!(drawn_texts(&app).iter().any(|line| line == "Savings"));
+    }
+
+    #[test]
+    fn a_save_that_is_refused_keeps_the_staging_and_says_so() {
+        let scratch = Scratch::new("edit-unsaved");
+        let dir = scratch.0.join("store");
+        let mut app = store_at(&dir);
+
+        wallet(&mut app, WalletMsg::EditOpen);
+        wallet(&mut app, WalletMsg::EditName(0, "Savings".to_owned()));
+        let _ = app.on_reply(
+            Purpose::EditSave,
+            Reply::Refused(Refusal {
+                kind: RefusalKind::OutOfRange,
+                text: "the personalization is too large".to_owned(),
+            }),
+        );
+
+        // Everything staged stands, and the draft says why: Done can be
+        // asked again, or Cancel taken.
+        let page = wallet_page(&app);
+        let edit = page.edit.as_ref().expect("the staging stands");
+        assert_eq!(edit.rows[0].name, "Savings");
+        assert!(
+            edit.error()
+                .expect("the page says why nothing was saved")
+                .contains("could not be saved")
+        );
+        assert!(drawn_texts(&app).iter().any(|line| line.contains("could not be saved")));
+    }
+
+    #[test]
+    fn names_and_order_survive_closing_and_reopening_the_store() {
+        let scratch = Scratch::new("edit-reopen");
+        let dir = scratch.0.join("store");
+        let held = accounts_of(&store_at(&dir));
+        let (first, second, imported) = (held[0], held[1], held[2]);
+
+        // The store's document as a save left it, delivered with the view
+        // its unlock answers: the rows read in the saved order, the name
+        // drawn. The order names derivation indices, so the imported
+        // account -- which carries none -- keeps its place after them.
+        let mut saved = Document::default();
+        saved.set_name(0, Some("Savings".to_owned()));
+        saved.order = vec![1, 0];
+        let app = store_holding(&dir, saved);
+        assert_eq!(accounts_of(&app), vec![second, first, imported]);
+        assert!(drawn_texts(&app).iter().any(|line| line == "Savings"));
+    }
+
+    #[test]
+    fn a_store_holds_its_own_labels_and_no_other_store_s() {
+        let scratch = Scratch::new("edit-two-stores");
+        let (one, two) = (scratch.0.join("one"), scratch.0.join("two"));
+        let mut saved = Document::default();
+        saved.set_name(0, Some("One's name".to_owned()));
+        let app = store_holding(&one, saved);
+        let first = accounts_of(&app)[0];
+
+        // A different store holds none of the first store's labels, and the
+        // first keeps its own.
+        let other = store_at(&two);
+        assert_eq!(other.model.personalization.name(0), None);
+        assert_eq!(app.model.personalization.name(0), Some("One's name"));
+        assert!(drawn_texts(&app).iter().any(|line| line == "One's name"));
+        // An unnamed account reads as its shortened destination, as it
+        // always has.
+        let full = first.destination().expect("an address");
+        let chars: Vec<char> = full.chars().collect();
+        let unnamed = format!(
+            "{}…{}",
+            chars[..6].iter().collect::<String>(),
+            chars[chars.len() - 6..].iter().collect::<String>()
+        );
+        assert!(drawn_texts(&other).iter().any(|line| line == &unnamed));
     }
 }

@@ -110,7 +110,7 @@ fn account<'a>(
     };
     let kind_word = row_of(model, a.account).map_or_else(String::new, kind);
     let name_and_kind = column![
-        t(name(a.account), ty::ROW_TITLE, color::TEXT_PRIMARY),
+        t(name(model, a.account), ty::ROW_TITLE, color::TEXT_PRIMARY),
         t(kind_word, ty::TINY, color::TEXT_MUTED),
     ]
     .spacing(sp::S2)
@@ -395,7 +395,7 @@ mod tests {
         // dot of 6 pixels and a gap of 6, so it starts within 16 pixels of it.
         let model = recovery(Level::Summary, Level::Summary);
         let reports = sample::review();
-        let name_at = lies_on_a_phone(&model, &name(reports[0].account));
+        let name_at = lies_on_a_phone(&model, &name(&model, reports[0].account));
         let state_at = lies_on_a_phone(&model, "Address confirmed");
         assert!(
             state_at.x < name_at.x + 16.0 && state_at.y > name_at.y,

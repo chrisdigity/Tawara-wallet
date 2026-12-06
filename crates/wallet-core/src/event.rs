@@ -258,6 +258,10 @@ pub enum Reply {
         destination: Option<String>,
         opened: Result<WalletView, Refusal>,
     },
+    /// The account personalization was stored in the open store's metadata
+    /// ([`crate::Command::SavePersonalization`]): `view` is the wallet as
+    /// it reads now, the document as the store holds it in it.
+    PersonalizationSaved { view: WalletView },
     /// The node's chain tip, when it was solved, in milliseconds since the
     /// epoch, and the Mesh middleware's own sync state, when it sent one.
     Network {
@@ -462,9 +466,11 @@ pub enum RefusalKind {
     /// background, a shutdown), or the idle period passed while it ran.
     /// Nothing it would have changed was changed.
     Cancelled,
-    /// A number is outside what the worker takes: a key index past
-    /// [`crate::MAX_KEY_INDEX`] for a scan or an advance, or a discovery
-    /// bound outside `1..=`[`crate::DISCOVER_MAX_TO`].
+    /// A bound is outside what the worker takes: a key index past
+    /// [`crate::MAX_KEY_INDEX`] for a scan or an advance, a discovery bound
+    /// outside `1..=`[`crate::DISCOVER_MAX_TO`], or a personalization
+    /// document past the metadata section's cap
+    /// ([`crate::personalization::MAX_BYTES`]).
     OutOfRange,
     /// A staking check refused before any key was reserved: `text` is the
     /// library's page, or the worker's when the node serves another network.

@@ -25,6 +25,7 @@ use tawara_wallet_core::view::{
     AccountId, AccountRow, AccountState, DivergenceKind, NoticeKind, Reads, ReservationState,
     SettledAccount, Total, WalletView, Watch,
 };
+use tawara_wallet_core::personalization::Document;
 use tawara_wallet_core::{
     Activity, CONFIRM_POSITIONS, Command, Config, DISCOVER_MAX_TO, Event, LockReason,
     MAX_KEY_INDEX, NetworkName, PlanView, Progress, Refusal, RefusalKind, Reply, RequestId,
@@ -1872,12 +1873,13 @@ fn an_add_works_from_a_store_with_no_node() {
     let mut h = Harness::new();
     assert_eq!(refusal(h.call(Command::Add)).kind, RefusalKind::NotUnlocked);
 
-    // A store open on its own, no node chosen: the add page still previews
-    // the next account, and the add needs the seed, not the chain.
+    // A store open on its own, no node chosen: the add needs the seed, not
+    // the chain.
     let scratch = Scratch::new("add-no-node");
     let dir = scratch.store();
     let view = opened(h.create_from_phrase(&dir));
     assert!(!view.opened, "no node, so the store stands on its own");
+
     let added = match h.call(Command::Add) {
         Reply::Added {
             account_index,
@@ -5209,4 +5211,168 @@ fn derived_accounts_carry_the_number_the_command_line_names_them_by() {
     };
     assert_eq!(number(account0()), Some(0));
     assert_eq!(number(AccountId::from_tag(tag(3))), Some(3));
+}
+
+// ------------------------------------------------------- personalization
+//
+// The account personalization the wallet keeps in the keystore's own
+// metadata: saved through the worker, delivered with every view, and read
+// back from a reopened store. The store is a real one, and so is the write.
+
+/// The captured version-4 store the library's own tests pin: one account at
+/// index 0, sealed under its password, no metadata a v4 store can hold.
+const V4_IMAGE: &[u8] = include_bytes!("testdata/keystore_v4_snapshot.bin");
+
+/// The captured version-2 store: refused at its cleartext version word,
+/// before any key is derived, so the password here is beside the point.
+const V2_IMAGE: &[u8] = include_bytes!("testdata/keystore_v2_snapshot.bin");
+
+/// The password the captured v4 store is sealed under.
+const PINNED_PASSWORD: &str = "pinned-store-password-not-for-real-use";
+
+/// The version word of the newest image the store's directory holds, from
+/// the header's cleartext: either slot file's framed image, or a plain
+/// rename-layout snapshot whole. The header is authenticated, not
+/// encrypted, so the word reads without the password.
+fn store_version(dir: &Path) -> u16 {
+    let read = |name: &str| -> Option<u16> {
+        let bytes = std::fs::read(dir.join(name)).ok()?;
+        let image: &[u8] = if bytes.starts_with(b"MCMKSLOT") {
+            let len = usize::try_from(
+                u32::from_le_bytes(bytes.get(10..14)?.try_into().ok()?),
+            )
+            .ok()?;
+            bytes.get(14..14 + len)?
+        } else {
+            &bytes
+        };
+        Some(u16::from_le_bytes([*image.get(8)?, *image.get(9)?]))
+    };
+    read("accounts.mks")
+        .into_iter()
+        .chain(read("accounts.mks.1"))
+        .max()
+        .expect("a store is there")
+}
+
+/// A document naming derivation index 0, as edit mode's Done stages one.
+fn a_document_named(name: &str) -> Document {
+    let mut document = Document::default();
+    document.set_name(0, Some(name.to_owned()));
+    document
+}
+
+#[test]
+fn a_saved_document_is_delivered_when_the_store_opens_again() {
+    let scratch = Scratch::new("personalization-save");
+    let dir = scratch.store();
+    let mut h = Harness::new();
+    // No node is chosen, so the store opens on its own: the metadata is
+    // the keystore's, and needs no reconciliation.
+    let view = opened(h.create_from_phrase(&dir));
+    assert_eq!(view.accounts.len(), 1, "{view:?}");
+
+    // Save: the document the reply carries is the store's now, and the
+    // view's rows read by it.
+    let mut document = a_document_named("  Savings\u{7} ");
+    document.order = vec![0];
+    let view = match h.call(Command::SavePersonalization {
+        document: document.clone(),
+    }) {
+        Reply::PersonalizationSaved { view } => view,
+        other => panic!("expected the save, got {other:?}"),
+    };
+    assert_eq!(
+        view.personalization, document,
+        "the reply carries the document as the store holds it: the name is cleaned"
+    );
+
+    // The store closed and opened again: the document reads back whole.
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert_eq!(view.personalization, document);
+}
+
+#[test]
+fn a_document_past_the_cap_is_refused_and_nothing_is_written() {
+    let scratch = Scratch::new("personalization-cap");
+    let dir = scratch.store();
+    let mut h = Harness::new();
+    // No node is chosen, so the store opens on its own: the metadata is
+    // the keystore's, and needs no reconciliation.
+    let view = opened(h.create_from_phrase(&dir));
+    assert_eq!(view.accounts.len(), 1, "{view:?}");
+
+    // A document whose bytes cannot fit the metadata section: refused with
+    // the codec's words, before any commit is asked for.
+    let mut document = Document::default();
+    document.accounts.insert(
+        0,
+        tawara_wallet_core::personalization::AccountEntry {
+            name: Some("x".repeat(70_000)),
+            archived: None,
+        },
+    );
+    let refused = refusal(h.call(Command::SavePersonalization { document }));
+    assert!(
+        refused.text.contains("holds at most"),
+        "the refusal says what the cap is: {}", refused.text
+    );
+
+    // Nothing was written: the store holds no document, and it still opens.
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    let view = opened(h.unlock(&dir, PASSWORD));
+    assert_eq!(view.personalization, Document::default());
+}
+
+#[test]
+fn a_v4_store_upgrades_at_its_first_personalization_write() {
+    let scratch = Scratch::new("personalization-upgrade");
+    let dir = scratch.store();
+    std::fs::create_dir_all(&dir).expect("the store's folder");
+    std::fs::write(dir.join("accounts.mks"), V4_IMAGE).expect("the captured store");
+    assert_eq!(store_version(&dir), 4, "the captured store is a v4 store");
+
+    let mut h = Harness::new();
+    let view = opened(h.unlock(&dir, PINNED_PASSWORD));
+    assert_eq!(
+        view.personalization,
+        Document::default(),
+        "a v4 store holds no document, and open wrote nothing"
+    );
+    assert_eq!(store_version(&dir), 4, "open never rewrites the store");
+
+    // The first personalization write re-seals the store as v5, metadata
+    // and all, and the account rides the upgrade untouched.
+    let document = a_document_named("Savings");
+    assert!(matches!(
+        h.call(Command::SavePersonalization {
+            document: document.clone()
+        }),
+        Reply::PersonalizationSaved { .. }
+    ));
+    assert_eq!(store_version(&dir), 5, "the first write sealed version 5");
+
+    // A reopen reads the document back.
+    assert!(matches!(h.call(Command::Lock), Reply::Locked));
+    let view = opened(h.unlock(&dir, PINNED_PASSWORD));
+    assert_eq!(view.personalization, document);
+    assert_eq!(view.accounts.len(), 1, "the account rode the upgrade");
+    assert_eq!(view.accounts[0].number, Some(0));
+}
+
+#[test]
+fn a_v2_store_is_refused_with_the_library_s_own_words() {
+    let scratch = Scratch::new("personalization-v2");
+    let dir = scratch.store();
+    std::fs::create_dir_all(&dir).expect("the store's folder");
+    std::fs::write(dir.join("accounts.mks"), V2_IMAGE).expect("the captured store");
+
+    let mut h = Harness::new();
+    let refused = refusal(h.unlock(&dir, PINNED_PASSWORD));
+    assert_eq!(refused.kind, RefusalKind::Library);
+    assert!(
+        refused.text.contains("format version 2"),
+        "the library's refusal surfaces as-is: {}", refused.text
+    );
 }

@@ -71,7 +71,7 @@ pub fn view<'a>(
             color::TEXT_PRIMARY,
         );
         let named = column![
-            t(name(id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
+            t(name(model, id), ty::RADIO_TITLE, color::TEXT_PRIMARY),
             t(destination(id), ty::MONO_SMALL, color::TEXT_SECONDARY)
                 .wrapping(Wrapping::WordOrGlyph),
         ]

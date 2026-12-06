@@ -18,6 +18,7 @@ use tawara_wallet_core::explorer::{
     BlockAt, BlockDetail, ExplorerRefusal, Found, PendingView, QUEUE_ROWS, Query, TagView,
     TransactionView,
 };
+use tawara_wallet_core::personalization::EditAccounts;
 use tawara_wallet_core::preferences::{AmountUnit, IDLE_LOCK_MINUTES};
 use tawara_wallet_core::spend::{
     Amount, DestinationInput, SpendRequest, parse_destination, parse_reference,
@@ -730,6 +731,20 @@ pub enum WalletMsg {
     /// Overview on a phone: the account whose row is expanded into a card,
     /// or none.
     Expand(Option<AccountId>),
+    /// The pencil beside "Add account": the account list becomes one
+    /// editable list, staged from the names and order as they are now.
+    EditOpen,
+    /// What is typed in the name box of the edit list's row `n`, as typed.
+    EditName(usize, String),
+    /// The edit list's row `n` moved one place up.
+    EditUp(usize),
+    /// The edit list's row `n` moved one place down.
+    EditDown(usize),
+    /// Edit mode's Done: the staged names and order saved, once, to the
+    /// store's metadata through the worker.
+    EditDone,
+    /// Edit mode's Cancel: everything staged discarded.
+    EditCancel,
     /// Activity: the filter chosen.
     Filter(Filter),
     Search(String),
@@ -1945,6 +1960,34 @@ impl App {
         }
     }
 
+    /// The staged row `n` moved one place: up, unless it is the first, or
+    /// down, unless it is the last. The draft's rules carry the move: the
+    /// first swap stages a display order, and the staged order moves with
+    /// the rows.
+    fn edit_move(&mut self, n: usize, down: bool) {
+        let Some(p) = self.wallet_page() else {
+            return;
+        };
+        let Some(edit) = p.edit.as_mut() else {
+            return;
+        };
+        edit.swap(n, down);
+    }
+
+    /// Edit mode's Done: the staging saved once, in one atomic write, to
+    /// the open store's metadata through the worker. Nothing is written
+    /// here: the document Done builds is sent, and the reply carries the
+    /// store as it now reads. A save that is refused leaves everything
+    /// staged, the draft's error saying why: nothing is half-saved.
+    fn edit_done(&mut self) {
+        let saved = self.model.personalization.clone();
+        let Some(staged) = self.wallet_page().and_then(|p| p.edit.clone()) else {
+            return;
+        };
+        let document = staged.done(&saved);
+        self.send(Command::SavePersonalization { document }, Purpose::EditSave);
+    }
+
     pub(super) fn on_wallet(&mut self, msg: WalletMsg) -> Task<Message> {
         // While a command the page waits on runs, the page's controls are
         // shown disabled; a message sent before they were is let go.
@@ -2458,6 +2501,33 @@ impl App {
             WalletMsg::Expand(row) => {
                 if let Some(p) = self.wallet_page() {
                     p.expanded = row;
+                }
+            }
+            WalletMsg::EditOpen => {
+                let Some(w) = &self.model.wallet else {
+                    return Task::none();
+                };
+                // Edit mode stages a copy of what the store holds: the
+                // rows in their display order, each with its saved name.
+                let draft = EditAccounts::open(&self.model.personalization, &w.accounts);
+                if let Some(p) = self.wallet_page() {
+                    p.edit = Some(draft);
+                }
+            }
+            WalletMsg::EditName(n, typed) => {
+                if let Some(p) = self.wallet_page()
+                    && let Some(edit) = p.edit.as_mut()
+                {
+                    edit.rename(n, typed);
+                }
+            }
+            WalletMsg::EditUp(n) => self.edit_move(n, false),
+            WalletMsg::EditDown(n) => self.edit_move(n, true),
+            WalletMsg::EditDone => self.edit_done(),
+            WalletMsg::EditCancel => {
+                // Everything staged is discarded: nothing is written.
+                if let Some(p) = self.wallet_page() {
+                    p.edit = None;
                 }
             }
             WalletMsg::ArtifactHex(hex) => {
@@ -3071,7 +3141,7 @@ impl App {
             (Purpose::Restore, Reply::Restored { ok, text, opened }) => {
                 let reopened = opened.is_ok();
                 match opened {
-                    Ok(view) => self.model.wallet = Some(view),
+                    Ok(view) => self.model.set_wallet(view),
                     // The store could not be read back and is closed; the
                     // lock that follows says so.
                     Err(r) => self.page_error(Some(r.text)),
@@ -3114,6 +3184,29 @@ impl App {
                 self.end_auto_add();
                 self.refused(r);
             }
+            // The save answered: the document the store now holds is
+            // applied, edit mode closes, and the reason a previous refusal
+            // gave is gone. The view's rows read by the document already,
+            // so every surface reads it at once.
+            (Purpose::EditSave, Reply::PersonalizationSaved { view }) => {
+                self.model.set_wallet(view);
+                if let Some(p) = self.wallet_page() {
+                    p.edit = None;
+                    p.error = None;
+                }
+            }
+            // A save that was refused: everything staged stands, and the
+            // draft says why, so Done can be asked again or Cancel taken.
+            (Purpose::EditSave, Reply::Refused(r)) => {
+                if let Some(p) = self.wallet_page()
+                    && let Some(edit) = p.edit.as_mut()
+                {
+                    edit.refuse(format!("The changes could not be saved: {}.", r.text));
+                }
+            }
+            (Purpose::EditSave, other) => {
+                super::trace(|| format!("the save did not answer: {other:?}"));
+            }
             // The add answered: the account is stored. Success goes straight
             // back to the wallet tab, where the new row simply is; the
             // wallet it reopened carries it. A store that could not be read
@@ -3123,7 +3216,7 @@ impl App {
             // stands either way.
             (Purpose::Add, Reply::Added { opened, .. }) => match opened {
                 Ok(view) => {
-                    self.model.wallet = Some(view);
+                    self.model.set_wallet(view);
                     self.open(To::Dashboard);
                     return crate::screens::page_top();
                 }
@@ -3204,7 +3297,7 @@ impl App {
             ) => {
                 // The sent page is always shown: it carries the only copy of
                 // the signed bytes.
-                self.model.wallet = Some(sent.view.clone());
+                self.model.set_wallet(sent.view.clone());
                 let from = Some(sent.from);
                 let form = match self.wallet_page().map(|p| &p.page) {
                     Some(Page::Send(s)) => s.form.clone(),
@@ -3298,7 +3391,7 @@ impl App {
                 }
             }
             (Purpose::Settle(_), Reply::Settled { text, view }) => {
-                self.model.wallet = Some(view);
+                self.model.set_wallet(view);
                 if let Some(WalletPage {
                     page: Page::Account(a),
                     ..
@@ -3324,7 +3417,7 @@ impl App {
                 match view {
                     // The check made an account rejoin and reopened the
                     // store: every row is the reopen's.
-                    Some(view) => self.model.wallet = Some(view),
+                    Some(view) => self.model.set_wallet(view),
                     None => self.set_row(account, state, spendable),
                 }
                 if let Some(settled) = settled {
@@ -3351,7 +3444,7 @@ impl App {
                 match view {
                     // The check made an account rejoin and reopened the
                     // store: every row is the reopen's.
-                    Some(view) => self.model.wallet = Some(view),
+                    Some(view) => self.model.set_wallet(view),
                     None => self.set_row(account, state, spendable),
                 }
                 if let Some(settled) = settled {
@@ -3363,7 +3456,7 @@ impl App {
             (Purpose::Resend(account), Reply::Resubmitted { view, .. }) => {
                 super::trace(|| format!("kept copy sent again: {}", account.hex()));
                 self.model.balance_checking.remove(&account);
-                self.model.wallet = Some(view);
+                self.model.set_wallet(view);
             }
             (Purpose::Resend(account), other) => {
                 super::trace(|| format!("kept copy not sent: {} {other:?}", account.hex()));
@@ -3389,7 +3482,7 @@ impl App {
                 // made one the wallet had set aside rejoin reopened the
                 // store, whose carried view has every row as it left them.
                 match view {
-                    Some(view) => self.model.wallet = Some(view),
+                    Some(view) => self.model.set_wallet(view),
                     None => self.set_row(account, state.clone(), spendable),
                 }
                 // A check that settled the account says so, with the page of
@@ -3461,7 +3554,7 @@ impl App {
             ) => {
                 let reopened = match opened {
                     Ok(view) => {
-                        self.model.wallet = Some(view);
+                        self.model.set_wallet(view);
                         true
                     }
                     // The store could not be read back and is closed; the
@@ -3495,7 +3588,7 @@ impl App {
             // after the write, so the account's row is the store as it stands
             // now. A refusal is the page's error, as any other.
             (Purpose::Resubmit(_), Reply::Resubmitted { text, view, .. }) => {
-                self.model.wallet = Some(view);
+                self.model.set_wallet(view);
                 if let Some(WalletPage {
                     page: Page::Submit(s),
                     ..

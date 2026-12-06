@@ -7,7 +7,7 @@
 //! of which opens in place into a card, and three of the newest transactions.
 
 use iced::widget::text::{Shaping, Text, Wrapping};
-use iced::widget::{Id, column, container, row, space};
+use iced::widget::{Id, Row, column, container, row, space, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use tawara_wallet_core::explorer::{BlockAt, BlockKind};
 use tawara_wallet_core::preferences::AmountUnit;
@@ -18,10 +18,11 @@ use super::{
     name, pair, report, status,
 };
 use crate::app::{Message, Model, ReportKey, To, WalletMsg, WalletPage, minutes};
+use tawara_wallet_core::personalization::{EditAccount, EditAccounts};
 use crate::history;
 use crate::icon::Icon;
 use crate::tap::tap;
-use crate::theme::{self, color, space as sp};
+use crate::theme::{self, color, radius, space as sp};
 use crate::ui::{self, Size, t, ty};
 
 pub fn view<'a>(model: &'a Model, page: &'a WalletPage) -> Element<'a, Message> {
@@ -36,7 +37,7 @@ pub fn view<'a>(model: &'a Model, page: &'a WalletPage) -> Element<'a, Message> 
             // nothing needs a look, so there is nothing to open.
             Some(ui::accent_callout(Icon::ShieldCheck, NOTHING_RECEIVED, ""))
         } else {
-            report::notice(wallet)
+            report::notice(model, wallet)
                 .map(|r| report::show_in(model.compact(), page, ReportKey::Notice, r))
         };
         // A phone's dashboard has the balance, the notice, the accounts and
@@ -277,6 +278,49 @@ fn glyph_em(glyph: char) -> f32 {
     }
 }
 
+/// The accounts card's controls: the pencil that opens edit mode, then
+/// "Add account" — which is unavailable while edit mode is open, so the two
+/// flows never interleave, as both are while the page waits on the worker.
+fn account_controls<'a>(model: &'a Model, page: &'a WalletPage) -> Vec<Element<'a, Message>> {
+    let open = model.busy.is_none() && page.edit.is_none();
+    vec![
+        container(ui::button_with(
+            "",
+            theme::Button::Secondary,
+            Size::Small,
+            Some(Icon::Pencil),
+            open.then(|| WalletMsg::EditOpen.into()),
+        ))
+        .id(edit_id())
+        .into(),
+        container(ui::button_with(
+            "Add account",
+            theme::Button::Tonal,
+            Size::Small,
+            Some(Icon::Plus),
+            open.then(|| WalletMsg::Open(To::AddAccount).into()),
+        ))
+        .id(add_id())
+        .into(),
+    ]
+}
+
+/// The ids of the accounts card's pencil and "Add account": they draw
+/// nothing; the tests find the controls where they are drawn.
+fn edit_id() -> Id {
+    Id::from("accounts-edit")
+}
+
+fn add_id() -> Id {
+    Id::from("accounts-add")
+}
+
+/// The id of the edit list's name box for account `n`: it draws nothing
+/// either; the tests find the box where it is drawn.
+fn name_box_id(n: usize) -> Id {
+    Id::from(format!("account-name-{n}"))
+}
+
 /// The accounts table, with each account's action: copying a reconciled
 /// one's destination, or opening the page of one that needs a look.
 /// "Review" opens the account's page and never moves a key index.
@@ -285,12 +329,15 @@ fn glyph_em(glyph: char) -> f32 {
 /// down to the smallest window, 1024 px; a destination or a balance too long
 /// for its column breaks between characters rather than being cut off. A
 /// phone's accounts are [`phone_accounts`], and a compact window that is not
-/// a phone keeps [`stacked`].
+/// a phone keeps [`stacked`]. In edit mode all three draw [`edit_list`].
 fn accounts<'a>(
     model: &'a Model,
     page: &'a WalletPage,
     rows: &'a [AccountRow],
 ) -> Element<'a, Message> {
+    if let Some(edit) = &page.edit {
+        return edit_list(model, page, edit);
+    }
     if model.phone() {
         return phone_accounts(model, page, rows);
     }
@@ -354,11 +401,15 @@ fn accounts<'a>(
         };
         table = table.push(
             row![
-                iced::widget::button(t(name(account.id), ty::TABLE_NAME, color::TEXT_PRIMARY))
-                    .padding(0)
-                    .style(theme::button(theme::Button::Bare))
-                    .on_press_maybe(model.busy.is_none().then(|| open.into()))
-                    .width(Length::FillPortion(ACCOUNT)),
+                iced::widget::button(t(
+                    name(model, account.id),
+                    ty::TABLE_NAME,
+                    color::TEXT_PRIMARY
+                ))
+                .padding(0)
+                .style(theme::button(theme::Button::Bare))
+                .on_press_maybe(model.busy.is_none().then(|| open.into()))
+                .width(Length::FillPortion(ACCOUNT)),
                 container(address).width(Length::FillPortion(DESTINATION)),
                 container(
                     t(balance, ty::TABLE_AMOUNT, color::TEXT_PRIMARY)
@@ -391,14 +442,9 @@ fn accounts<'a>(
             row![
                 ui::section_label("Accounts"),
                 space().width(Length::Fill),
-                action(
-                    model,
-                    "Add account",
-                    theme::Button::Tonal,
-                    Size::Small,
-                    Some(Icon::Plus),
-                    WalletMsg::Open(To::AddAccount),
-                ),
+                Row::with_children(account_controls(model, page))
+                    .spacing(sp::S8)
+                    .align_y(Alignment::Center),
             ]
             .align_y(Alignment::Center),
             table
@@ -435,7 +481,7 @@ fn phone_accounts<'a>(
         let balance = balance_text(model, account, "—", true);
         let mut head = column![
             row![
-                t(name(account.id), ty::TABLE_NAME, color::TEXT_PRIMARY).width(Length::Fill),
+                t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY).width(Length::Fill),
                 t(balance, ty::TABLE_AMOUNT, color::TEXT_PRIMARY).wrapping(Wrapping::WordOrGlyph),
             ]
             .spacing(sp::S12)
@@ -481,14 +527,9 @@ fn phone_accounts<'a>(
             row![
                 ui::section_label("Accounts"),
                 space().width(Length::Fill),
-                action(
-                    model,
-                    "Add account",
-                    theme::Button::Tonal,
-                    Size::Small,
-                    Some(Icon::Plus),
-                    WalletMsg::Open(To::AddAccount),
-                ),
+                Row::with_children(account_controls(model, page))
+                    .spacing(sp::S8)
+                    .align_y(Alignment::Center),
             ]
             .align_y(Alignment::Center),
             list,
@@ -615,7 +656,8 @@ fn stacked<'a>(
         let item = tap(container(
             column![
                 row![
-                    t(name(account.id), ty::TABLE_NAME, color::TEXT_PRIMARY).width(Length::Fill),
+                    t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY)
+                        .width(Length::Fill),
                     row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
                         .spacing(sp::S6)
                         .align_y(Alignment::Center),
@@ -652,19 +694,167 @@ fn stacked<'a>(
             row![
                 ui::section_label("Accounts"),
                 space().width(Length::Fill),
-                action(
-                    model,
-                    "Add account",
-                    theme::Button::Tonal,
-                    Size::Small,
-                    Some(Icon::Plus),
-                    WalletMsg::Open(To::AddAccount),
-                ),
+                Row::with_children(account_controls(model, page))
+                    .spacing(sp::S8)
+                    .align_y(Alignment::Center),
             ]
             .align_y(Alignment::Center),
             list,
         ]
         .spacing(sp::S8),
+    )
+    .into()
+}
+
+/// The accounts in edit mode, from the pencil beside "Add account": one
+/// list, every account in the order being staged, each row an outlined name
+/// box with its destination, its live state and its balance under it, and
+/// up and down controls at its side. Done saves once; Cancel discards
+/// everything staged. The rows are the store's, so balances and statuses
+/// keep moving under the staging while it is drawn.
+fn edit_list<'a>(
+    model: &'a Model,
+    page: &'a WalletPage,
+    edit: &'a EditAccounts,
+) -> Element<'a, Message> {
+    let mut list = column![].width(Length::Fill);
+    for (n, staged) in edit.rows.iter().enumerate() {
+        let mut body = column![name_box(model, n, staged)].spacing(sp::S6);
+        let live = model
+            .wallet
+            .as_ref()
+            .and_then(|w| w.accounts.iter().find(|row| row.id == staged.account));
+        if let Some(account) = live {
+            let (word, ink) = status(account);
+            body = body.push(
+                row![
+                    t(
+                        destination(staged.account),
+                        ty::MONO_SMALL,
+                        color::TEXT_MUTED
+                    )
+                    .wrapping(Wrapping::WordOrGlyph),
+                    row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
+                        .spacing(sp::S6)
+                        .align_y(Alignment::Center),
+                    space().width(Length::Fill),
+                    t(
+                        balance_text(model, account, "—", true),
+                        ty::TABLE_AMOUNT,
+                        color::TEXT_PRIMARY
+                    )
+                    .wrapping(Wrapping::WordOrGlyph),
+                ]
+                .spacing(sp::S12)
+                .align_y(Alignment::Center)
+                .wrap(),
+            );
+        }
+        let controls = Row::with_children(vec![
+            move_button(Icon::ArrowUp, n > 0, WalletMsg::EditUp(n)),
+            move_button(
+                Icon::ArrowDown,
+                n + 1 < edit.rows.len(),
+                WalletMsg::EditDown(n),
+            ),
+        ])
+        .spacing(sp::S8)
+        .align_y(Alignment::Center);
+        list = list.push(
+            row![container(body).width(Length::Fill), controls]
+                .spacing(sp::S12)
+                .align_y(Alignment::Center),
+        );
+        if n + 1 < edit.rows.len() {
+            list = list.push(ui::divider());
+        }
+    }
+    let inside = column![
+        // The card's controls as they stand in edit mode: the pencil and
+        // "Add account" drawn unavailable, and Done and Cancel beside them.
+        // On a phone the row wraps beneath its label.
+        Row::with_children({
+            let mut controls = vec![ui::section_label("Accounts").into()];
+            controls.push(space().width(Length::Fill).into());
+            controls.extend(account_controls(model, page));
+            controls.push(
+                ui::button_with(
+                    "Cancel",
+                    theme::Button::Secondary,
+                    Size::Small,
+                    None,
+                    Some(WalletMsg::EditCancel.into()),
+                )
+                .into(),
+            );
+            controls.push(
+                ui::button_with(
+                    "Done",
+                    theme::Button::Primary,
+                    Size::Small,
+                    None,
+                    Some(WalletMsg::EditDone.into()),
+                )
+                .into(),
+            );
+            controls
+        })
+        .spacing(sp::S8)
+        .align_y(Alignment::Center)
+        .wrap(),
+        list,
+    ]
+    .spacing(sp::S8);
+    // Why the last save was refused, while the staging stands under it.
+    let inside = if let Some(why) = edit.error() {
+        inside.push(ui::refusal(why))
+    } else {
+        inside
+    };
+    // The same card the accounts table draws, so edit mode changes the rows
+    // and nothing else.
+    if model.phone() || model.compact() {
+        ui::card_for(true, inside).into()
+    } else {
+        container(inside)
+            .padding(Padding {
+                top: sp::S20,
+                right: sp::S24,
+                bottom: sp::S8,
+                left: sp::S24,
+            })
+            .width(Length::Fill)
+            .style(theme::card)
+            .into()
+    }
+}
+
+/// The name box of the edit list's row `n`: outlined, so it is obvious a
+/// name can be typed here, holding what is staged for the account, and
+/// reading "Name" while nothing is staged yet. While the page waits on the
+/// worker, the box stands as it is, as the page's fields do.
+fn name_box<'a>(model: &Model, n: usize, staged: &'a EditAccount) -> Element<'a, Message> {
+    let mut box_ = text_input("Name", &staged.name)
+        .font(ty::FIELD.font)
+        .size(ty::FIELD.size)
+        .padding(Padding::from([sp::S10, sp::S14]))
+        .width(Length::Fill)
+        .style(theme::field(radius::R12));
+    if model.busy.is_none() {
+        box_ = box_.on_input(move |text| WalletMsg::EditName(n, text).into());
+    }
+    container(box_).id(name_box_id(n)).into()
+}
+
+/// An edit row's up or down control: unavailable when the row already sits
+/// at that end of the list.
+fn move_button<'a>(glyph: Icon, enabled: bool, on_press: WalletMsg) -> Element<'a, Message> {
+    ui::button_with(
+        "",
+        theme::Button::Secondary,
+        Size::Small,
+        Some(glyph),
+        enabled.then(|| on_press.into()),
     )
     .into()
 }
@@ -745,7 +935,7 @@ fn recent(model: &Model) -> Element<'_, Message> {
                 color::WARNING,
                 "Spend settling".to_owned(),
                 None,
-                format!("{} · the keystore's own record", name(account.id)),
+                format!("{} · the keystore's own record", name(model, account.id)),
                 t("settling", ty::TABLE_BODY, color::WARNING).into(),
                 t("not kept", ty::TABLE_BODY, color::TEXT_MUTED).into(),
             ));
@@ -787,7 +977,7 @@ fn recent(model: &Model) -> Element<'_, Message> {
             Some(WalletMsg::OpenMovement(n).into()),
             format!(
                 "{} · {}",
-                name(m.account),
+                name(model, m.account),
                 ui::age(model.clock_ms, m.seen_ms)
             ),
             t(
@@ -1415,7 +1605,7 @@ mod tests {
         // others say their state under their names, so that a paused or an
         // outstanding account is never hidden.
         let model = phone();
-        assert!(shows(&model, PHONE, &name(account_id(&model, 0))));
+        assert!(shows(&model, PHONE, &name(&model, account_id(&model, 0))));
         assert!(
             !shows(&model, PHONE, "Address confirmed"),
             "a reconciled account draws its state only once it is open"
@@ -1636,7 +1826,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{text} is drawn"))
         };
         let address = line(&shown);
-        let name = line(&name(account_id(&model, 0)));
+        let name = line(&name(&model, account_id(&model, 0)));
         assert!(
             address.height < 2.0 * name.height,
             "the destination breaks: {address:?} beside a name {name:?}"
@@ -1781,5 +1971,146 @@ mod tests {
         assert_eq!(figure_size(sample, balance_room(390.0)), 34.0);
         assert!(natural_width(sample, 30.0) <= balance_room(NARROWEST));
         assert!(natural_width(sample, 34.0) <= balance_room(390.0));
+    }
+
+    /// The model with the account list in edit mode, staged from the sample
+    /// store as the pencil leaves it: every account, no name typed yet.
+    fn with_edit(mut model: Model) -> Model {
+        let wallet = model.wallet.as_ref().expect("the sample store");
+        let draft = tawara_wallet_core::personalization::EditAccounts::open(
+            &model.personalization,
+            &wallet.accounts,
+        );
+        if let Screen::Wallet(page) = &mut model.screen {
+            page.edit = Some(draft);
+        }
+        model
+    }
+
+    #[test]
+    fn a_named_account_is_drawn_by_its_name_and_an_unnamed_one_as_before() {
+        let mut model = window(1440.0);
+        let (first, second) = (account_id(&model, 0), account_id(&model, 1));
+        model
+            .personalization
+            .set_name(0, Some("Savings".to_owned()));
+        let drawn = drawn(&model, (1440.0, 1200.0));
+        assert!(drawn.iter().any(|line| line == "Savings"), "{drawn:?}");
+        // An account with no name reads as it always has: its shortened
+        // destination. The named one no longer reads as that anywhere.
+        assert!(shows(&model, (1440.0, 1200.0), &name(&model, second)));
+        let unnamed = super::super::short(&destination(first));
+        assert!(!shows(&model, (1440.0, 1200.0), &unnamed), "{drawn:?}");
+
+        // On a phone, the account's line reads the name too.
+        let mut model = phone();
+        model
+            .personalization
+            .set_name(0, Some("Savings".to_owned()));
+        assert!(shows(&model, PHONE, "Savings"));
+    }
+
+    #[test]
+    fn edit_mode_is_one_list_of_outlined_name_boxes_with_up_down_done_and_cancel() {
+        let model = with_edit(window(1440.0));
+        let drawn = drawn(&model, (1440.0, 1200.0));
+        // Done and Cancel are worded buttons; an outlined box waits on
+        // every staged account, wherever the list puts it. An imported
+        // account carries no derivation index, so it is not staged and no
+        // box waits on it.
+        assert!(drawn.iter().any(|line| line == "Done"), "{drawn:?}");
+        assert!(drawn.iter().any(|line| line == "Cancel"), "{drawn:?}");
+        let staged_model = with_edit(window(1440.0));
+        let staged = page_of(&staged_model)
+            .edit
+            .as_ref()
+            .expect("edit mode is open")
+            .rows
+            .len();
+        for n in 0..staged {
+            assert!(
+                bounds_of(crate::screens::view(&model), (1440, 1200), &name_box_id(n)).is_some(),
+                "account {n}'s name box is drawn"
+            );
+        }
+        // Each box carries its account's destination, so the person knows
+        // which account they are naming.
+        let accounts: Vec<AccountId> = page_of(&staged_model)
+            .edit
+            .as_ref()
+            .expect("edit mode is open")
+            .rows
+            .iter()
+            .map(|row| row.account)
+            .collect();
+        for account in accounts {
+            assert!(
+                drawn.iter().any(|line| line == &destination(account)),
+                "{account:?} in {drawn:?}"
+            );
+        }
+        // The list, its boxes and its controls fit the smallest window, as
+        // the table they stand in for does.
+        assert!(
+            past_the_edge(&model, 1024.0, 768.0).is_empty(),
+            "{:?}",
+            past_the_edge(&model, 1024.0, 768.0)
+        );
+    }
+
+    #[test]
+    fn the_edit_list_reads_the_live_rows_so_balances_and_statuses_keep_updating() {
+        let mut model = with_edit(window(1440.0));
+        // A read that answered while the names were being staged: the list
+        // draws the state the row holds now.
+        if let Some(w) = &mut model.wallet {
+            w.accounts[0].state = AccountState::SpendOutstanding {
+                balance: 5,
+                spent_index: 1,
+                reservation: tawara_wallet_core::view::ReservationState::Live,
+            };
+        }
+        assert!(shows(&model, (1440.0, 1200.0), "Spend outstanding"));
+    }
+
+    #[test]
+    fn the_pencil_opens_edit_mode_and_add_account_waits_for_it_to_close() {
+        let model = window(1440.0);
+        let desktop = (1440u32, 1200u32);
+        let at = bounds_of(crate::screens::view(&model), desktop, &edit_id())
+            .expect("the pencil is drawn");
+        let messages = press_at(&model, desktop, at);
+        assert!(
+            matches!(messages.as_slice(), [Message::Wallet(WalletMsg::EditOpen)]),
+            "{messages:?}"
+        );
+
+        // With edit mode open, neither control acts: "Add account" is
+        // unavailable, and so is the pencil that opened it.
+        let editing = with_edit(model);
+        for (what, id) in [("Add account", add_id()), ("the pencil", edit_id())] {
+            let at = bounds_of(crate::screens::view(&editing), desktop, &id)
+                .unwrap_or_else(|| panic!("{what} is drawn"));
+            assert!(
+                press_at(&editing, desktop, at).is_empty(),
+                "{what} does nothing while edit mode is open"
+            );
+        }
+    }
+
+    #[test]
+    fn edit_mode_is_drawn_the_same_on_a_phone() {
+        let model = with_edit(phone());
+        let drawn = drawn(&model, PHONE);
+        assert!(drawn.iter().any(|line| line == "Done"), "{drawn:?}");
+        assert!(drawn.iter().any(|line| line == "Cancel"), "{drawn:?}");
+        assert!(shows(&model, PHONE, &destination(account_id(&model, 0))));
+        // The list, its boxes and its controls fit a phone, as the table
+        // they stand in for does.
+        assert!(
+            past_the_edge(&model, PHONE.0, PHONE.1).is_empty(),
+            "{:?}",
+            past_the_edge(&model, PHONE.0, PHONE.1)
+        );
     }
 }

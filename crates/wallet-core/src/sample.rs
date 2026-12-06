@@ -152,6 +152,7 @@ pub fn wallet_view() -> WalletView {
             text,
         }),
         settled: Vec::new(),
+        personalization: crate::personalization::Document::default(),
     }
 }
 
@@ -191,6 +192,7 @@ pub fn new_view() -> WalletView {
         opened: true,
         notice: None,
         settled: Vec::new(),
+        personalization: crate::personalization::Document::default(),
     }
 }
 

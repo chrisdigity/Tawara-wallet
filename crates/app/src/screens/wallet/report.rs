@@ -16,7 +16,7 @@ use tawara_wallet_core::view::{AccountRow, AccountState, DivergenceKind, NoticeK
 use tawara_wallet_core::{AccountReport, Discovered, PlanView, SentView};
 
 use super::name;
-use crate::app::{Done, Message, Missed, ReportKey, WalletPage};
+use crate::app::{Done, Message, Missed, Model, ReportKey, WalletPage};
 use crate::icon::{self, Icon};
 use crate::theme::{self, color, space as sp};
 use crate::ui::{self, t, ty};
@@ -263,7 +263,7 @@ pub fn diverged(kind: DivergenceKind, report: &str) -> Report<'_> {
 }
 
 /// The store's notice, shown on the wallet page.
-pub fn notice(wallet: &WalletView) -> Option<Report<'_>> {
+pub fn notice<'a>(model: &Model, wallet: &'a WalletView) -> Option<Report<'a>> {
     let notice = wallet.notice.as_ref()?;
     let paused: Vec<(&AccountRow, DivergenceKind)> = wallet
         .accounts
@@ -330,7 +330,7 @@ pub fn notice(wallet: &WalletView) -> Option<Report<'_>> {
                 ))
             };
             for (account, kind) in &paused {
-                r = r.says(format!("{}: {}.", name(account.id), in_brief(*kind)));
+                r = r.says(format!("{}: {}.", name(model, account.id), in_brief(*kind)));
                 r = r.causes(causes_of(*kind));
             }
             r.says("Each account's own page, from the list below, has its summary and report.")
@@ -808,8 +808,9 @@ Nothing was sent."
 
     #[test]
     fn a_store_not_whole_is_summarized_with_the_causes_that_fit() {
+        let model = crate::app::Model::new(Default::default(), None);
         let wallet = sample::wallet_view();
-        let r = notice(&wallet).expect("the sample store is not whole");
+        let r = notice(&model, &wallet).expect("the sample store is not whole");
         assert!(r.tone == Tone::Warning);
         assert_eq!(
             r.title,
@@ -838,7 +839,8 @@ Nothing was sent."
                 reverted_settle: false,
             };
         }
-        let r = notice(&wallet).unwrap();
+        let model = crate::app::Model::new(Default::default(), None);
+        let r = notice(&model, &wallet).unwrap();
         assert!(r.tone == Tone::Note);
         assert_eq!(r.title, "The API does not find 3 accounts");
         assert_eq!(r.causes.first(), Some(&NOT_PAID));
@@ -846,8 +848,9 @@ Nothing was sent."
 
     #[test]
     fn the_workers_own_words_are_the_summary_and_the_librarys_are_offered() {
+        let model = crate::app::Model::new(Default::default(), None);
         let silent = sample::unreconciled_view();
-        let r = notice(&silent).unwrap();
+        let r = notice(&model, &silent).unwrap();
         assert_eq!(r.title, "The API did not answer");
         assert!(r.causes.contains(&NODE_DOWN));
         assert!(r.full.is_some());
@@ -857,7 +860,7 @@ Nothing was sent."
             kind: NoticeKind::NoNode,
             text: "No API is chosen.".to_owned(),
         });
-        let r = notice(&no_node).unwrap();
+        let r = notice(&model, &no_node).unwrap();
         assert_eq!(r.summary, vec!["No API is chosen.".to_owned()]);
         assert_eq!(r.full, None, "nothing more to show");
     }

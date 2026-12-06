@@ -23,6 +23,12 @@
 //! - **Store location, entropy and secret input** ([`location`],
 //!   [`entropy`], [`SecretText`]), and the store identifier that ties a
 //!   password kept on a device to its store ([`store_identifier`]).
+//! - **The personalization inside a store** ([`personalization`]): the
+//!   names and the order the person chose for their accounts, one versioned
+//!   document in the keystore's own encrypted metadata. The worker writes
+//!   it on the document the interface settles on, and delivers it with
+//!   every view: the application stages the edits and draws by what the
+//!   store holds.
 //! - **Lifecycle.** An idle timer, an explicit Lock, and a move to the
 //!   background on mobile each drop the `Keystore`, which drops the secret
 //!   and releases the store's lock together.
@@ -46,6 +52,7 @@ mod event;
 pub mod explorer;
 pub mod location;
 pub mod node;
+pub mod personalization;
 pub mod preferences;
 pub mod retained;
 pub mod sample;
