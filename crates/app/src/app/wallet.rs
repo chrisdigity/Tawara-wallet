@@ -309,7 +309,8 @@ impl ReceivePage {
     }
 }
 
-/// Add account: a discovery sweep, and adding what it found.
+/// Add account: the next account's preview, and a discovery sweep that
+/// restores accounts the chain holds for this seed.
 #[derive(Clone, Debug)]
 pub struct AddAccountPage {
     /// How far to search, as typed: derived accounts `0..=to`.

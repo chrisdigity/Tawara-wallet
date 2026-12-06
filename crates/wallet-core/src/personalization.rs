@@ -786,6 +786,33 @@ mod tests {
     }
 
     #[test]
+    fn a_new_account_joins_a_saved_order_at_the_end_and_no_order_is_written_without_one() {
+        // The rows come in the worker's index order: 0, 1, 2.
+        let mut rows = vec![row(0), row(1), row(2)];
+        let document = Document {
+            order: vec![2, 0],
+            ..Document::default()
+        };
+        merge(&mut rows, &document);
+        let held: Vec<Option<u32>> = rows.iter().map(|r| r.number).collect();
+        assert_eq!(
+            held,
+            vec![Some(2), Some(0), Some(1)],
+            "the new account joins at the end"
+        );
+        assert_eq!(document.order, vec![2, 0], "the merge writes nothing");
+
+        // With no order saved, nothing is written and index order leaves the
+        // new account last.
+        let mut rows = vec![row(0), row(1), row(2)];
+        let document = Document::default();
+        merge(&mut rows, &document);
+        let held: Vec<Option<u32>> = rows.iter().map(|r| r.number).collect();
+        assert_eq!(held, vec![Some(0), Some(1), Some(2)]);
+        assert!(document.order.is_empty(), "no order was written");
+    }
+
+    #[test]
     fn the_merge_skips_an_index_no_row_holds_and_keeps_it_in_the_document() {
         let mut rows = vec![row(1), row(2)];
         let mut document = Document {

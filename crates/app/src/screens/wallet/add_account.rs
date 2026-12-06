@@ -12,7 +12,7 @@ use iced::widget::{column, container, row, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use tawara_wallet_core::Discovered;
 
-use super::{action, frame, report, short};
+use super::{action, figure, frame, report, short};
 use crate::app::{AddAccountPage, AutoAdd, Message, Model, ReportKey, WalletMsg, WalletPage};
 use crate::icon::Icon;
 use crate::theme::{self, color, radius, space as sp};
@@ -25,33 +25,7 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let idle = model.busy.is_none();
     let compact = model.compact();
-    // One add at a time: the page waits on the add it sent, so the button
-    // stands down until it answers.
-    let add = ui::button_with(
-        "Add account",
-        theme::Button::Primary,
-        Size::Medium,
-        Some(Icon::Plus),
-        idle.then(|| Message::from(WalletMsg::AddNextAccount)),
-    );
-    let mut body = vec![
-        ui::card_for(
-            compact,
-            column![
-                ui::section_label("Add the next account"),
-                t(
-                    "Adds the next account in this wallet's index chain right away. It is stored \
-                     before it has any balance, and shows as a new account until it first \
-                     receives coins; sending funds to its address is all the activation it needs.",
-                    ty::BODY_SMALL,
-                    color::TEXT_SECONDARY,
-                ),
-                add,
-            ]
-            .spacing(sp::S16),
-        )
-        .into(),
-    ];
+    let mut body = vec![preview(model, idle, compact)];
     if let Some(summary) = a.auto.as_ref().and_then(auto_summary) {
         body.insert(0, summary);
     }
@@ -93,6 +67,77 @@ pub fn view<'a>(
         Vec::new(),
         body,
     )
+}
+
+/// The add preview: the next account's derivation index and destination,
+/// the permanence warning, and the one button that stores it. Nothing here
+/// chooses the index; the view carries the library's choice.
+fn preview<'a>(model: &'a Model, idle: bool, compact: bool) -> Element<'a, Message> {
+    let next = model.wallet.as_ref().and_then(|w| w.next_account.as_ref());
+    let index = next.map(|n| n.index);
+    let intro = index.map_or_else(
+        || {
+            "The next account cannot be derived: this keystore holds no recovery phrase, or its \
+             highest account index has no successor."
+                .to_owned()
+        },
+        |n| {
+            format!(
+                "This creates account #{n} from this keystore's seed at the destination below. \
+                 It is permanent: an account cannot be removed once it exists. You can only \
+                 archive it, and it keeps its derivation index forever."
+            )
+        },
+    );
+    let mut card = column![
+        ui::section_label("Add the next account"),
+        t(intro, ty::BODY_SMALL, color::TEXT_SECONDARY),
+    ]
+    .spacing(sp::S16);
+    if let Some(next) = next {
+        let shown = next
+            .destination
+            .clone()
+            .unwrap_or_else(|| "not available".to_owned());
+        card = card
+            .push(figure("Next derivation index", format!("#{}", next.index)))
+            .push(
+                column![
+                    t(
+                        format!("Destination for account #{}", next.index),
+                        ty::FORM_LABEL,
+                        color::TEXT_SECONDARY,
+                    ),
+                    t(shown, ty::MONO_WORD, color::TEXT_PRIMARY).wrapping(Wrapping::WordOrGlyph),
+                ]
+                .spacing(sp::S6)
+                .width(Length::Fill),
+            );
+    }
+    let warning = index.map_or_else(
+        || {
+            "An account cannot be removed once it exists; it can only be archived, and it keeps \
+             its derivation index forever."
+                .to_owned()
+        },
+        |_| {
+            "Pay this destination only when you want the account to exist. To recover an account \
+             the chain already holds, use the recovery tooling below instead."
+                .to_owned()
+        },
+    );
+    card = card.push(ui::warning_callout("Accounts cannot be removed.", warning));
+    // One add at a time: the page waits on the add it sent, so the button
+    // stands down until it answers.
+    let label = index.map_or_else(|| "Add account".to_owned(), |n| format!("Add account #{n}"));
+    card = card.push(ui::button_with(
+        label,
+        theme::Button::Primary,
+        Size::Medium,
+        Some(Icon::Plus),
+        idle.then(|| Message::from(WalletMsg::AddNextAccount)),
+    ));
+    ui::card_for(compact, card).into()
 }
 
 /// Discovery, recovery-only: a sweep of the derived accounts this store's
@@ -153,12 +198,13 @@ fn discovery<'a>(a: &'a AddAccountPage, idle: bool, compact: bool) -> Element<'a
     ui::card_for(
         compact,
         column![
-            ui::section_label("Account discovery"),
+            ui::section_label("Recovery tooling"),
             t(
-                "Every account this keystore derives from its seed has a place on the chain once \
-                 it is paid. Discover asks the API about the first ones, one request each, and \
-                 writes nothing; an account the chain holds that this keystore does not can then \
-                 be added — after a restore from the recovery phrase, for one.",
+                "Account discovery restores accounts from this keystore's recovery phrase: every \
+                 account the phrase derives has a place on the chain once it is paid. Discover \
+                 asks the API about the first ones, one request each, and writes nothing; an \
+                 account the chain holds that this keystore does not can then be added — after a \
+                 restore from the recovery phrase, for one.",
                 ty::BODY_SMALL,
                 color::TEXT_SECONDARY,
             ),
@@ -377,24 +423,63 @@ mod tests {
     }
 
     #[test]
-    fn the_page_offers_adding_the_next_account_above_discovery() {
-        // The section stands above the sweep, independent of it, and its
-        // explanation says what adding does before the button is clicked.
+    fn the_preview_shows_the_next_index_and_address_above_recovery_tooling() {
+        // The preview stands above the recovery tooling, and names the index
+        // and the destination before anything is added. There is one button
+        // and no checkbox to tick.
         let model = phone(AddAccountPage::default());
-        let texts = crate::harness::texts(crate::screens::view(&model), (NARROWEST, 1200.0))
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect::<Vec<_>>();
+        let drawn = crate::harness::texts(crate::screens::view(&model), (NARROWEST, 1200.0));
+        let text = |said: &str| {
+            drawn
+                .iter()
+                .find(|(text, _)| text.to_lowercase().contains(said))
+                .unwrap_or_else(|| {
+                    let all: Vec<&str> = drawn.iter().map(|(text, _)| text.as_str()).collect();
+                    panic!("{said} is not on the page: {all:?}")
+                })
+        };
+        let (_, preview) = text("next derivation index");
+        let (_, recovery) = text("recovery tooling");
+        assert!(
+            preview.y < recovery.y,
+            "the preview stands above recovery tooling: {preview:?} {recovery:?}"
+        );
         for said in [
             "add the next account",
-            "add account",
-            "sending funds to its address is all the activation it needs",
+            "#2",
+            "destination for account #2",
+            "accounts cannot be removed",
+            "add account #2",
             "account discovery",
         ] {
-            // Section labels are drawn in capitals; the words are the test.
-            assert!(
-                texts.iter().any(|x| x.to_lowercase().contains(said)),
-                "{said} is not on the page: {texts:?}"
+            let _ = text(said);
+        }
+        // The destination shown is the one the next add would fund.
+        let destination = tawara_wallet_core::sample::wallet_view()
+            .next_account
+            .and_then(|next| next.destination)
+            .expect("the sample previews a destination");
+        assert!(
+            drawn.iter().any(|(text, _)| text == &destination),
+            "the preview's address is drawn whole: {destination}"
+        );
+    }
+
+    #[test]
+    fn the_page_fits_in_the_stacked_phone_and_desktop_layouts() {
+        // The stacked rows at a compact width that is not a phone, the
+        // desktop's narrowest window, and its widest: nothing passes the
+        // edge in any of them.
+        for width in [500.0, 1024.0, 1440.0] {
+            let mut model = phone(AddAccountPage {
+                found: Some(sample::discovered()),
+                ..AddAccountPage::default()
+            });
+            model.width = width;
+            assert_eq!(
+                fits(crate::screens::view(&model), width),
+                Ok(()),
+                "the add page at {width}"
             );
         }
     }

@@ -689,12 +689,33 @@ impl AccountRow {
     }
 }
 
+/// The account the store's next add would write, previewed before anything
+/// is written: the derivation index the library chooses (the highest ever
+/// used plus one, archived accounts included) and the destination the
+/// account is funded at. The worker derives the tag from the master seed
+/// without writing; `None` when the store holds no master seed, or its
+/// highest index has no successor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextAccount {
+    /// The derivation index the library would store the account at.
+    pub index: u32,
+    /// The account's destination: Base58 over its tag and CRC16, the form to
+    /// give a payer. `None` only if it cannot be rendered (see
+    /// [`AccountId::destination`]).
+    pub destination: Option<String>,
+}
+
 /// The unlocked store, as the interface shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WalletView {
     /// Where the store is.
     pub dir: PathBuf,
     pub accounts: Vec<AccountRow>,
+    /// The account the store's next add would write, for the add page's
+    /// preview: the next derivation index and its destination, derived from
+    /// the master seed and never written. `None` when the store holds no
+    /// master seed, or its highest index has no successor.
+    pub next_account: Option<NextAccount>,
     /// Whether the store opened as a wallet: every account reconciled
     /// against the node or was set aside as diverged, and spending is
     /// possible from the ones that reconciled. `false` when the wallet could
@@ -830,6 +851,7 @@ mod tests {
             opened: false,
             notice: None,
             settled: Vec::new(),
+            next_account: None,
             personalization: crate::personalization::Document::default(),
         };
         // One account has no known balance: the sum of the others is not
@@ -1112,6 +1134,7 @@ mod tests {
             opened: true,
             notice: None,
             settled: Vec::new(),
+            next_account: None,
             personalization: crate::personalization::Document::default(),
         };
         let mut watch = Watch::default();
@@ -1230,6 +1253,7 @@ mod tests {
             opened: true,
             notice: None,
             settled: Vec::new(),
+            next_account: None,
             personalization: crate::personalization::Document::default(),
         };
         for own in [

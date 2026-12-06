@@ -1951,6 +1951,109 @@ fn each_add_takes_the_next_index_and_awaiting_accounts_count_as_stored() {
 }
 
 #[test]
+fn the_view_previews_the_next_account_before_anything_is_written() {
+    let scratch = Scratch::new("add-preview");
+    let (mut h, _) = funded(&scratch);
+
+    // Before anything is added: the index the library would choose and the
+    // address it derives, carried by the view the add page draws from. The
+    // preview wrote nothing.
+    let view = opened(h.call(Command::Refresh));
+    let next = view
+        .next_account
+        .as_ref()
+        .expect("a store with its seed previews its next account");
+    assert_eq!(next.index, 1);
+    assert_eq!(next.destination.as_deref(), Some(destination(1).as_str()));
+    assert_eq!(view.accounts.len(), 1, "the preview wrote nothing");
+}
+
+#[test]
+fn an_archived_account_keeps_its_index_and_the_preview_moves_past_it() {
+    let scratch = Scratch::new("add-preview-archived");
+    let (mut h, _) = funded(&scratch);
+    let added = match h.call(Command::Add) {
+        Reply::Added {
+            account_index,
+            account,
+            ..
+        } => {
+            assert_eq!(account_index, 1);
+            account
+        }
+        other => panic!("expected the added account, got {other:?}"),
+    };
+
+    // Archive account 1. Its record stays, so its index stays spent and the
+    // next account is still 2.
+    let mut document = Document::default();
+    document.set_archived(1, true);
+    let view = match h.call(Command::SavePersonalization { document }) {
+        Reply::PersonalizationSaved { view } => view,
+        other => panic!("expected the save, got {other:?}"),
+    };
+    let row = view
+        .accounts
+        .iter()
+        .find(|r| r.id == added)
+        .expect("the archived account's row");
+    assert!(row.archived, "{view:?}");
+    assert_eq!(
+        view.next_account.as_ref().map(|n| n.index),
+        Some(2),
+        "archiving never frees an index"
+    );
+
+    // The next add takes index 2, not the archived one.
+    match h.call(Command::Add) {
+        Reply::Added { account_index, .. } => assert_eq!(account_index, 2),
+        other => panic!("expected the next add, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_added_account_joins_a_saved_order_at_the_end() {
+    let scratch = Scratch::new("add-order");
+    let (mut h, _) = funded(&scratch);
+    // Account 1 exists to arrange beside account 0.
+    assert!(matches!(h.call(Command::Add), Reply::Added { .. }));
+
+    // The person puts account 1 first.
+    let mut document = Document::default();
+    document.order = vec![1, 0];
+    let view = match h.call(Command::SavePersonalization { document }) {
+        Reply::PersonalizationSaved { view } => view,
+        other => panic!("expected the save, got {other:?}"),
+    };
+    let numbers =
+        |view: &WalletView| -> Vec<u32> { view.accounts.iter().filter_map(|r| r.number).collect() };
+    assert_eq!(numbers(&view), [1, 0]);
+
+    // Account 2 is added: it joins at the end, and the saved order is not
+    // rewritten to include it.
+    assert!(matches!(h.call(Command::Add), Reply::Added { .. }));
+    let view = opened(h.call(Command::Refresh));
+    assert_eq!(numbers(&view), [1, 0, 2]);
+    assert_eq!(view.personalization.order, vec![1, 0]);
+}
+
+#[test]
+fn an_add_without_a_saved_order_writes_none_and_index_order_places_it_last() {
+    let scratch = Scratch::new("add-no-order");
+    let (mut h, _) = funded(&scratch);
+    assert!(matches!(h.call(Command::Add), Reply::Added { .. }));
+
+    let view = opened(h.call(Command::Refresh));
+    let numbers: Vec<u32> = view.accounts.iter().filter_map(|r| r.number).collect();
+    assert_eq!(numbers, [0, 1], "index order places the new account last");
+    assert_eq!(
+        view.personalization,
+        Document::default(),
+        "the add wrote no document"
+    );
+}
+
+#[test]
 fn an_add_works_from_a_store_with_no_node() {
     // Nothing open at all.
     let mut h = Harness::new();

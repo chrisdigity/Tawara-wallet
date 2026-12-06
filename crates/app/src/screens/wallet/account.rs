@@ -518,6 +518,27 @@ mod tests {
     }
 
     #[test]
+    fn an_awaiting_accounts_page_offers_receive_as_its_only_action() {
+        // The account an add stores before it is funded: New Account, and
+        // Receive to be paid. Nothing can be sent or settled from it yet.
+        let wallet = sample::new_view();
+        let id = wallet.accounts[0].id;
+        let model = phone(wallet, id, None);
+        let drawn: Vec<String> = texts(crate::screens::view(&model), (360.0, 1200.0))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert!(drawn.iter().any(|line| line == "New Account"), "{drawn:?}");
+        assert!(drawn.iter().any(|line| line == "Receive"), "{drawn:?}");
+        for absent in ["Send from it", "Settle", "Re-sign", "Submit saved artifact"] {
+            assert!(
+                !drawn.iter().any(|line| line == absent),
+                "{absent} is offered on an awaiting account's page: {drawn:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_named_account_reads_its_name_and_an_unnamed_one_its_number() {
         // The page's title line names the account: by the name the person
         // chose, or else by the account's index, as the command line names

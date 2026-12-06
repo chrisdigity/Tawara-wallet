@@ -925,6 +925,14 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
         ("narrow-s1-get-started", SMALLEST, base()),
         ("narrow-s4-phrase", SMALLEST, with(Screen::Phrase(phrase()))),
         ("narrow-w1-wallet", DASHBOARD_NARROW, wallet()),
+        (
+            "narrow-w3-add-account",
+            DASHBOARD_NARROW,
+            on(Page::AddAccount(AddAccountPage {
+                found: Some(sample::discovered()),
+                ..AddAccountPage::default()
+            })),
+        ),
         ("narrow-w4-send", DASHBOARD_NARROW, compose()),
         ("narrow-e1-explorer", DASHBOARD_NARROW, explorer()),
     ]

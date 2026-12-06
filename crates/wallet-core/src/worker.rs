@@ -209,8 +209,8 @@ use crate::staking::{
 };
 use crate::text;
 use crate::view::{
-    AccountId, AccountRow, AccountState, DivergenceKind, Notice, NoticeKind, SettledAccount,
-    WalletView,
+    AccountId, AccountRow, AccountState, DivergenceKind, NextAccount, Notice, NoticeKind,
+    SettledAccount, WalletView,
 };
 
 /// How long the wallet stays unlocked with nothing done, unless the
@@ -1350,6 +1350,28 @@ enum Direction {
 const RESTORE_CANCELLED: &str = "The restore was cancelled before it wrote anything: no account \
                                  was added to the keystore.";
 
+/// The next account the store's `add` would write, for the add page's
+/// preview: the index the library chooses (the highest ever used plus one,
+/// archived accounts included) and the destination derived from the master
+/// seed. Deriving the tag writes nothing; `None` when the store holds no
+/// master seed, or its highest index has no successor.
+fn preview_next(store: &Keystore<Disk>, master: Option<&Secret<SEED_LEN>>) -> Option<NextAccount> {
+    let master = master?;
+    let index = cli::add::next_account_index(store).ok()?;
+    let destination = AccountId::from_tag(derive::derive_account_tag(master, index)).destination();
+    Some(NextAccount { index, destination })
+}
+
+/// The personalization the open store holds, read from its metadata: the
+/// document as the store has it, or the defaults when it holds none or one
+/// that cannot be read.
+fn saved_personalization(store: &Keystore<Disk>) -> Document {
+    match store.wallet_meta_value(personalization::META_KEY) {
+        Ok(Some(bytes)) => personalization::decode(bytes),
+        Ok(None) | Err(_) => Document::default(),
+    }
+}
+
 impl<C: Connect> Worker<C> {
     fn emit(&self, event: Event) {
         // A dropped receiver means nobody is listening; the worker carries
@@ -1507,16 +1529,8 @@ impl<C: Connect> Worker<C> {
         let settled = self.settled.clone();
         // The personalization the open store holds, read from its metadata:
         // the document as the store has it, applied to the rows the view
-        // carries and carried by the view itself.
-        let store = match &self.session {
-            Session::Locked => return None,
-            Session::Store(s) => &s.store,
-            Session::Wallet(w) => w.wallet.store(),
-        };
-        let saved = match store.wallet_meta_value(personalization::META_KEY) {
-            Ok(Some(bytes)) => personalization::decode(bytes),
-            Ok(None) | Err(_) => Document::default(),
-        };
+        // carries and carried by the view itself. The next account's preview
+        // is derived from the same store and seed, and writes nothing.
         let mut view = match &self.session {
             Session::Locked => return None,
             Session::Store(s) => WalletView {
@@ -1525,7 +1539,8 @@ impl<C: Connect> Worker<C> {
                 opened: false,
                 notice: s.notice.clone(),
                 settled,
-                personalization: saved,
+                next_account: preview_next(&s.store, s.master.as_ref()),
+                personalization: saved_personalization(&s.store),
             },
             Session::Wallet(w) => WalletView {
                 dir: w.dir.clone(),
@@ -1533,7 +1548,8 @@ impl<C: Connect> Worker<C> {
                 opened: true,
                 notice: not_whole(w.wallet.diverged()),
                 settled,
-                personalization: saved,
+                next_account: preview_next(w.wallet.store(), w.master.as_ref()),
+                personalization: saved_personalization(w.wallet.store()),
             },
         };
         // The wallet's own order, for every reply's rows: derived accounts

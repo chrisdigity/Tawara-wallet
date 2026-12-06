@@ -37,8 +37,8 @@ use crate::explorer::{
 use crate::staking::{StakeAction, StakePlanView, StakeRequest, StakeView};
 use crate::text;
 use crate::view::{
-    AccountId, AccountKind, AccountRow, AccountState, Notice, NoticeKind, ReservationState,
-    WalletView,
+    AccountId, AccountKind, AccountRow, AccountState, NextAccount, Notice, NoticeKind,
+    ReservationState, WalletView,
 };
 use crate::worker::hex;
 
@@ -155,6 +155,10 @@ pub fn wallet_view() -> WalletView {
             text,
         }),
         settled: Vec::new(),
+        next_account: Some(NextAccount {
+            index: 2,
+            destination: AccountId::from_tag(tag(4)).destination(),
+        }),
         personalization: crate::personalization::Document::default(),
     }
 }
@@ -197,6 +201,10 @@ pub fn new_view() -> WalletView {
         opened: true,
         notice: None,
         settled: Vec::new(),
+        next_account: Some(NextAccount {
+            index: 1,
+            destination: AccountId::from_tag(tag(2)).destination(),
+        }),
         personalization: crate::personalization::Document::default(),
     }
 }
