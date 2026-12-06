@@ -2152,16 +2152,15 @@ mod tests {
     #[test]
     fn a_named_account_is_drawn_by_its_name_in_the_from_picker() {
         let mut model = desktop_at(compose(typed()), 1440.0);
-        let second = accounts()[1];
         model.wallet = Some(two_can_spend());
         model
             .personalization
             .set_name(0, Some("Savings".to_owned()));
         let drawn: Vec<String> = drawn_on(&model).into_iter().map(|(text, _)| text).collect();
         assert!(drawn.iter().any(|text| text == "Savings"), "{drawn:?}");
-        // The account with no name reads as it always has.
-        let unnamed = super::super::short(&second.destination().expect("an address"));
-        assert!(drawn.iter().any(|text| text == &unnamed), "{drawn:?}");
+        // The account with no name reads by its index, as the command line
+        // names it.
+        assert!(drawn.iter().any(|text| text == "Account #1"), "{drawn:?}");
     }
 
     #[test]

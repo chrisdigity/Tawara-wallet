@@ -9789,19 +9789,9 @@ mod tests {
                 .into_iter()
                 .map(|(text, _)| text)
                 .collect();
-        // The account's name: its destination's first and last six characters.
-        let full: Vec<char> = first
-            .destination()
-            .expect("a destination")
-            .chars()
-            .collect();
-        let short: String = full[..6]
-            .iter()
-            .chain(std::iter::once(&'…'))
-            .chain(full[full.len() - 6..].iter())
-            .collect();
-        let line = format!("Checking account {short}");
-        assert!(drawn.contains(&line), "{drawn:?}");
+        // The account's name: its index, as the command line names it.
+        let line = "Checking account Account #0";
+        assert!(drawn.contains(&line.to_owned()), "{drawn:?}");
         assert!(
             !drawn
                 .iter()
@@ -9820,7 +9810,7 @@ mod tests {
                 .into_iter()
                 .map(|(text, _)| text)
                 .collect();
-        assert!(!drawn.contains(&line), "{drawn:?}");
+        assert!(!drawn.contains(&line.to_owned()), "{drawn:?}");
     }
 
     #[test]
@@ -12944,6 +12934,18 @@ mod tests {
             .collect()
     }
 
+    /// An account's destination as a row draws it shortened: its first and
+    /// last six characters with an ellipsis between.
+    fn short_destination(account: AccountId) -> String {
+        let full = drawn_destination(account);
+        let chars: Vec<char> = full.chars().collect();
+        format!(
+            "{}…{}",
+            chars[..6].iter().collect::<String>(),
+            chars[chars.len() - 6..].iter().collect::<String>()
+        )
+    }
+
     /// The text the screen draws, whole.
     fn drawn_texts(app: &App) -> Vec<String> {
         crate::harness::texts(crate::screens::view(&app.model), (1440.0, 1200.0))
@@ -13106,24 +13108,15 @@ mod tests {
         let mut saved = Document::default();
         saved.set_name(0, Some("One's name".to_owned()));
         let app = store_holding(&one, saved);
-        let first = accounts_of(&app)[0];
-
         // A different store holds none of the first store's labels, and the
         // first keeps its own.
-        let other = store_at(&two);
+        let other = store_holding(&two, Document::default());
         assert_eq!(other.model.personalization.name(0), None);
         assert_eq!(app.model.personalization.name(0), Some("One's name"));
         assert!(drawn_texts(&app).iter().any(|line| line == "One's name"));
-        // An unnamed account reads as its shortened destination, as it
-        // always has.
-        let full = first.destination().expect("an address");
-        let chars: Vec<char> = full.chars().collect();
-        let unnamed = format!(
-            "{}…{}",
-            chars[..6].iter().collect::<String>(),
-            chars[chars.len() - 6..].iter().collect::<String>()
-        );
-        assert!(drawn_texts(&other).iter().any(|line| line == &unnamed));
+        // An unnamed account reads by its index in the seed's chain, as the
+        // command line names it, whatever store it is opened from.
+        assert!(drawn_texts(&other).iter().any(|line| line == "Account #0"));
     }
 
     /// The sample store's page at `dir` with `to` opened on it, no worker
@@ -13158,7 +13151,6 @@ mod tests {
         let scratch = Scratch::new("edit-archive");
         let dir = scratch.0.join("store");
         let mut app = store_at(&dir);
-        let held = accounts_of(&app);
         // The sample's accounts: one funded and in sync, one with a spend
         // outstanding, one imported and diverged. Every staged account
         // archives; there is no state that refuses. The imported one carries
@@ -13190,7 +13182,7 @@ mod tests {
             assert!(
                 drawn
                     .iter()
-                    .any(|line| line == &drawn_destination(*account)),
+                    .any(|line| line == &short_destination(*account)),
                 "{account:?} stands in the list: {drawn:?}"
             );
         }

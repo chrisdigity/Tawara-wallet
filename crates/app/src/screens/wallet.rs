@@ -733,18 +733,33 @@ fn destination(id: AccountId) -> String {
     id.destination().unwrap_or_else(|| id.hex())
 }
 
-/// An account's name: the one the person chose for it, in the store's
-/// personalization, or — when they have not named it — its destination's
-/// first and last six characters, as it has always read. The document is
-/// keyed by the derivation index, the number the row carries.
+/// The account's index in the seed's chain, as the command line names it:
+/// a derived account's recorded number. An imported account has none, and
+/// a derived one the store holds without a recorded number has none either.
+fn number_of(model: &Model, id: AccountId) -> Option<u32> {
+    let row = row_of(model, id)?;
+    match row.kind {
+        AccountKind::Derived => row.number,
+        AccountKind::Imported => None,
+    }
+}
+
+/// An account's name: the one the person chose for it, in the
+/// personalization beside the store, or — when they have not named it — the
+/// account's index, as the command line names it ("Account #2"), or, for an
+/// imported account, which has no index to show, its destination's first and
+/// last six characters, as it has always read.
 fn name(model: &Model, id: AccountId) -> String {
-    model
-        .wallet
-        .as_ref()
-        .and_then(|w| w.accounts.iter().find(|row| row.id == id))
-        .and_then(|row| row.number)
-        .and_then(|index| model.personalization.name(index))
-        .map_or_else(|| short(&destination(id)), str::to_owned)
+    match number_of(model, id) {
+        // The chosen name wins; without one the account is its number, as
+        // the command line names it.
+        Some(n) => model
+            .personalization
+            .name(n)
+            .map_or_else(|| format!("Account #{n}"), str::to_owned),
+        // An imported account with no index: its shortened destination.
+        None => short(&destination(id)),
+    }
 }
 
 /// A destination shortened to its first and last six characters
@@ -855,17 +870,6 @@ pub(crate) fn dimmed(row: &AccountRow) -> bool {
 #[must_use]
 pub(crate) fn pickable(row: &AccountRow) -> bool {
     !row.archived
-}
-
-/// The ink an account's row's text is drawn in: the one its state asks for,
-/// or the muted one when the row is dimmed — archived, and standing only
-/// because of what it holds or what is in flight.
-pub(crate) fn row_ink(row: &AccountRow, plain: iced::Color) -> iced::Color {
-    if dimmed(row) {
-        color::TEXT_MUTED
-    } else {
-        plain
-    }
 }
 
 /// The account in the open store with this id.

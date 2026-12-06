@@ -520,10 +520,10 @@ mod tests {
     }
 
     #[test]
-    fn a_named_account_reads_its_name_and_an_unnamed_one_its_destination() {
+    fn a_named_account_reads_its_name_and_an_unnamed_one_its_number() {
         // The page's title line names the account: by the name the person
-        // chose, or — when they have not — by its shortened destination, as
-        // it always has. The origin line is unaffected.
+        // chose, or — when they have not — by the account's index, as the
+        // command line names it. The origin line is unaffected.
         let wallet = sample::wallet_view();
         let accounts = wallet.accounts.clone();
         let named = wallet.clone();
@@ -544,8 +544,7 @@ mod tests {
             "the origin line is unaffected: {drawn:?}"
         );
 
-        // Un-named: the shortened destination, exactly as before.
-        let unnamed = super::super::short(&accounts[0].id.destination().expect("an address"));
+        // Un-named: the account's index, "Account #0".
         let drawn: Vec<String> = texts(
             crate::screens::view(&phone(named, accounts[0].id, None)),
             (360.0, 1200.0),
@@ -554,7 +553,7 @@ mod tests {
         .map(|(text, _)| text)
         .collect();
         assert!(
-            drawn.iter().any(|line| line.contains(&unnamed)),
+            drawn.iter().any(|line| line.contains("Account #0")),
             "{drawn:?}"
         );
     }

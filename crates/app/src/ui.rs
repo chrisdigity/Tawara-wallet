@@ -212,7 +212,12 @@ pub fn button_with<'a, M: Clone + 'a>(
     if let Some(i) = lead {
         inner = inner.push(icon::icon(i, 16.0, 2.0, ink));
     }
-    inner = inner.push(label(content, face));
+    // A button with no label is a glyph control: its icon alone, centred, so
+    // no phantom gap stands where a label would.
+    let content = content.into_fragment();
+    if !content.is_empty() {
+        inner = inner.push(label(content, face));
+    }
     let padding = match size {
         Size::Xl => Padding::from([0.0, sp::S20]),
         Size::Header => Padding::from([0.0, sp::S20]),
