@@ -280,9 +280,8 @@ fn glyph_em(glyph: char) -> f32 {
 }
 
 /// The accounts card's controls: "Add account", then the pencil that opens
-/// edit mode beside it, to its right. Both stand unavailable while edit mode
-/// is open, so the two flows never interleave — as both do while the page
-/// waits on the worker.
+/// edit mode beside it. Both are unavailable while edit mode is open, or
+/// while the page waits on the worker.
 fn account_controls<'a>(model: &'a Model, page: &'a WalletPage) -> Vec<Element<'a, Message>> {
     let open = model.busy.is_none() && page.edit.is_none();
     vec![
@@ -307,8 +306,7 @@ fn account_controls<'a>(model: &'a Model, page: &'a WalletPage) -> Vec<Element<'
     ]
 }
 
-/// The ids of the accounts card's "Add account" and its pencil: they draw
-/// nothing; the tests find the controls where they are drawn.
+/// The id of the accounts card's pencil, for the tests to find it by.
 fn edit_id() -> Id {
     Id::from("accounts-edit")
 }
@@ -317,15 +315,14 @@ fn add_id() -> Id {
     Id::from("accounts-add")
 }
 
-/// The id of the edit list's name box for account `n`: it draws nothing
-/// either; the tests find the box where it is drawn.
+/// The id of the edit list's name box for account `n`, for the tests to
+/// find the box by.
 fn name_box_id(n: usize) -> Id {
     Id::from(format!("account-name-{n}"))
 }
 
-/// The ids of the edit row `n`'s up, down and archive controls, and of the
-/// fixed slot the three stand in: they draw nothing either; the tests find
-/// the controls where they are drawn.
+/// The ids of edit row `n`'s up, down and archive controls, and of the fixed
+/// slot the three stand in, for the tests to find them by.
 fn up_id(n: usize) -> Id {
     Id::from(format!("account-up-{n}"))
 }
@@ -342,8 +339,8 @@ fn controls_id(n: usize) -> Id {
     Id::from(format!("account-controls-{n}"))
 }
 
-/// The ids of the edit header's Cancel and Done: they draw nothing either;
-/// the tests find the buttons where they are drawn.
+/// The ids of the edit header's Cancel and Done, for the tests to find them
+/// by.
 fn cancel_id() -> Id {
     Id::from("accounts-cancel")
 }
@@ -449,18 +446,7 @@ fn accounts<'a>(
             )
             .width(Length::FillPortion(BALANCE))
             .align_x(Alignment::End),
-            {
-                let mut state = row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
-                    .spacing(sp::S6)
-                    .align_y(Alignment::Center);
-                // A dimmed row says why it is set aside: the word
-                // carries "(archived)" after it.
-                if dimmed(account) {
-                    state = state.push(t(ARCHIVED_SUFFIX, ty::TINY, color::TEXT_MUTED));
-                }
-                state
-            }
-            .width(Length::FillPortion(STATUS)),
+            status_word(word, ink, dimmed(account)).width(Length::FillPortion(STATUS)),
             container(act)
                 .width(Length::Fixed(ACTION))
                 .align_x(Alignment::End),
@@ -529,13 +515,7 @@ fn phone_accounts<'a>(
         // An open card states the account in its own line, so the head does
         // not repeat it.
         if !open && !matches!(account.state, AccountState::InSync { .. }) {
-            let mut state = row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
-                .spacing(sp::S6)
-                .align_y(Alignment::Center);
-            if dimmed(account) {
-                state = state.push(t(ARCHIVED_SUFFIX, ty::TINY, color::TEXT_MUTED));
-            }
-            head = head.push(state);
+            head = head.push(status_word(word, ink, dimmed(account)));
         }
         // The head keeps its 12 of padding open or shut, so that its tap target
         // is the same size in both; an open card adds none above it.
@@ -594,8 +574,7 @@ fn account_card<'a>(
     let (word, ink) = status(account);
     let mut actions = row![].spacing(sp::S8);
     // An archived account is out of the pickers, so its card offers no send
-    // from it either; Receive and Open stay, for funds may yet reach it, and
-    // looking at it is never acting on it.
+    // from it either; Receive and Open stay, for funds may yet reach it.
     if pickable(account)
         && matches!(account.state, AccountState::InSync { .. })
         && account.spendable
@@ -702,19 +681,11 @@ fn stacked<'a>(
         };
         let item = tap(container(
             column![
-                {
-                    let mut state = row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
-                        .spacing(sp::S6)
-                        .align_y(Alignment::Center);
-                    if dimmed(account) {
-                        state = state.push(t(ARCHIVED_SUFFIX, ty::TINY, color::TEXT_MUTED));
-                    }
-                    row![
-                        t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY,)
-                            .width(Length::Fill),
-                        state,
-                    ]
-                }
+                row![
+                    t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY,)
+                        .width(Length::Fill),
+                    status_word(word, ink, dimmed(account)),
+                ]
                 .spacing(sp::S12)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
@@ -759,33 +730,28 @@ fn stacked<'a>(
     .into()
 }
 
-/// Whether an account's row is drawn here, in normal operation: every
-/// account the person has not archived, and an archived one whenever the
-/// store does not know it holds nothing and idle — in its stored position,
-/// dimmed ([`archived_drawn`]). Edit mode draws every account, and the
+/// Whether an account's row is drawn in normal operation: unarchived
+/// accounts always, archived ones when they hold something, have something
+/// in flight ([`archived_drawn`]), or hold an open reservation, which is in
+/// flight whatever the state reads. Edit mode draws every account, and the
 /// wallet's total counts every account whatever this says.
 fn drawn(account: &AccountRow) -> bool {
-    !account.archived || archived_drawn(&account.state)
+    !account.archived || account.reserved || archived_drawn(&account.state)
 }
 
 /// The accounts in edit mode, from the pencil beside "Add account": one
-/// list, every account in the order being staged, each row an outlined name
-/// box with up and down controls at its side and the archive control, which
-/// puts the account away and puts it back again. Done saves once; Cancel
+/// list of every account in the order being staged, each row an outlined
+/// name box with up, down and archive controls. Done saves once; Cancel
 /// discards everything staged. The rows are the store's, so balances keep
-/// moving under the staging while it is drawn.
+/// moving under the staging.
 ///
-/// From the desktop's narrowest window up, each row draws on one baseline —
-/// the account's index under a "#", its name in a box that flexes with the
-/// window, its destination, its balance and its controls, where the state
-/// would stand: edit mode draws no status, for the state is the row's
-/// business and not its label's. The balance takes the flexible column,
-/// right-aligned against the controls, for balances vary more than anything
-/// else in the row; the name takes the larger share of what is left on the
-/// narrowest windows, where the box is the scarcer resource, and the smaller
-/// share from [`BALANCE_FAVOURED_FROM`] up. A phone, and any window
-/// narrower than that, keeps the stacked arrangement, the name box above its
-/// destination and balance, because the pieces cannot fit a narrower row.
+/// From the desktop's narrowest window up, each row draws on one baseline:
+/// index, name box, destination, balance and controls, in the slot the
+/// state would hold. The balance takes the flexible column, right-aligned
+/// against the controls; the name takes the larger share of what is left
+/// on narrow windows, and the smaller share from [`BALANCE_FAVOURED_FROM`]
+/// up. A phone, and any window narrower than [`EDIT_TABLE_WIDTH`], keeps
+/// the stacked arrangement instead.
 fn edit_list<'a>(
     model: &'a Model,
     page: &'a WalletPage,
@@ -824,11 +790,9 @@ fn edit_list<'a>(
 /// narrowest window. Below it the list keeps the stacked arrangement.
 const EDIT_TABLE_WIDTH: f32 = crate::WINDOW_MIN.0;
 
-/// The one-line edit row's columns: the index under its "#", the shortened
-/// destination, and the controls — up, down, and the worded archive — which
-/// take the row's right edge, in the slot the status would hold. The name
-/// and the balance share the room between the index and the controls as
-/// portions, the balance right-aligned against the controls.
+/// The one-line edit row's columns: index, shortened destination, and the
+/// controls in the slot the status would hold. The name and the balance
+/// share the room between as portions, the balance right-aligned.
 const INDEX_COL: f32 = 24.0;
 const DESTINATION_COL: f32 = 96.0;
 /// The up and down glyphs, the worded archive control at its widest
@@ -836,24 +800,19 @@ const DESTINATION_COL: f32 = 96.0;
 const EDIT_CONTROLS_COL: f32 = 223.0;
 
 /// The window width from which the balance column takes the larger share of
-/// the flexible room: below it the name box is the scarcer resource, and
-/// takes the larger share instead.
+/// the flexible room; below it the name box takes the larger share instead.
 const BALANCE_FAVOURED_FROM: f32 = 1100.0;
 
-/// The edit list on the desktop: a headed table — "#" over the index, and
-/// the balance's unit over the balance — of one-line rows. The balance is
-/// right-aligned against the controls, as the table's is against Review; a
-/// row's state is not drawn, and its column's place is the controls'.
+/// The edit list on the desktop: a headed table of one-line rows. A row's
+/// state is not drawn, and its column's place is the controls'.
 fn edit_table<'a>(
     model: &'a Model,
     page: &'a WalletPage,
     edit: &'a EditAccounts,
 ) -> Element<'a, Message> {
-    // The name and the balance share the flexible room as portions, evenly
-    // while the window is narrow — the widest figure a balance draws then
-    // just fits its column — and from [`BALANCE_FAVOURED_FROM`] up, with
-    // the balance taking the larger share, for balances vary more than
-    // anything else in the row and the column can afford the air.
+    // The name and the balance share the flexible room as portions: evenly
+    // while the window is narrow, and from [`BALANCE_FAVOURED_FROM`] up
+    // with the balance taking the larger share.
     let (name, balance) = if model.width >= BALANCE_FAVOURED_FROM {
         (3, 4)
     } else {
@@ -880,10 +839,9 @@ fn edit_table<'a>(
     let mut list = column![head_row, ui::divider()].width(Length::Fill);
     for (n, staged) in edit.rows.iter().enumerate() {
         let live = super::row_of(model, staged.account);
-        // The account's index in the seed's chain, under the "#": the
-        // command line's name for it. An imported account has none, and a
-        // derived one the store holds without a recorded number has none
-        // either; both read as "—".
+        // The account's index in the seed's chain, the command line's name
+        // for it. Imported accounts, and derived ones without a recorded
+        // number, read as "—".
         let index =
             super::number_of(model, staged.account).map_or("—".to_owned(), |n| n.to_string());
         let ink = color::TEXT_PRIMARY;
@@ -941,10 +899,22 @@ fn edit_table<'a>(
 /// set aside.
 const ARCHIVED_SUFFIX: &str = "(archived)";
 
+/// A row's state word under its dot, and "(archived)" after the word when
+/// the row is dimmed: the row says why it is set aside.
+fn status_word<'a>(word: &'a str, ink: iced::Color, dim: bool) -> Row<'a, Message> {
+    let state = row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
+        .spacing(sp::S6)
+        .align_y(Alignment::Center);
+    if dim {
+        state.push(t(ARCHIVED_SUFFIX, ty::TINY, color::TEXT_MUTED))
+    } else {
+        state
+    }
+}
+
 /// The edit list as a phone and a narrow window draw it: each account's
-/// outlined name box, its destination and its balance under it, up and down
-/// controls at its side, and the archive control, which reads "Archive", or
-/// "Unarchive" on a row staged archived, drawn dimmed in its place.
+/// outlined name box with its destination and balance under it, and the
+/// up, down and archive controls at its side.
 fn edit_stacked<'a>(
     model: &'a Model,
     page: &'a WalletPage,
@@ -976,41 +946,10 @@ fn edit_stacked<'a>(
                 .wrap(),
             );
         }
-        // The archive control first, then up and down: the word changes
-        // the control's width, and buttons to its left would drift out of
-        // line with the rows around it.
-        let controls = Row::with_children(vec![
-            container(ui::button_with(
-                if staged.archived {
-                    "Unarchive"
-                } else {
-                    "Archive"
-                },
-                theme::Button::Secondary,
-                Size::Small,
-                Some(if staged.archived {
-                    Icon::ArchiveRestore
-                } else {
-                    Icon::Archive
-                }),
-                Some(WalletMsg::EditArchive(n).into()),
-            ))
-            .id(archive_id(n))
-            .into(),
-            container(move_button(Icon::ArrowUp, n > 0, WalletMsg::EditUp(n)))
-                .id(up_id(n))
-                .into(),
-            container(move_button(
-                Icon::ArrowDown,
-                n + 1 < edit.rows.len(),
-                WalletMsg::EditDown(n),
-            ))
-            .id(down_id(n))
-            .into(),
-        ])
-        .spacing(sp::S8)
-        .align_y(Alignment::Center)
-        .wrap();
+        // The archive control first, then up and down: its word changes its
+        // width, and buttons to its left would drift out of line with the
+        // rows around it.
+        let controls = edit_control_row(edit.rows.len(), n, staged.archived).wrap();
         list = list.push(
             row![container(body).width(Length::Fill), controls]
                 .spacing(sp::S12)
@@ -1026,13 +965,11 @@ fn edit_stacked<'a>(
         .into()
 }
 
-/// The edit list's header: the section label alone at the left, and at the
-/// right edge the controls — "Add account" and the pencil drawn
-/// unavailable while edit mode is open, then Cancel and Done — from the
-/// widest window down to the smallest. A window too narrow for the whole
-/// cluster to share the label's line draws Cancel and Done at that line's
-/// right edge, and the two unavailable controls at the right edge of the
-/// line under them.
+/// The edit list's header: the section label at the left, and at the right
+/// edge the controls, "Add account" and the pencil unavailable while edit
+/// mode is open, then Cancel and Done. A window too narrow for the whole
+/// cluster draws Cancel and Done on the label's line and the two
+/// unavailable controls on the line under them.
 fn edit_header<'a>(model: &'a Model, page: &'a WalletPage) -> Element<'a, Message> {
     let cancel = || {
         ui::button_with(
@@ -1083,71 +1020,66 @@ fn edit_header<'a>(model: &'a Model, page: &'a WalletPage) -> Element<'a, Messag
     }
 }
 
-/// The one-line row's controls: the worded archive control, then up and
-/// down at its right. The archive control puts the account away — or, on a
-/// row staged archived, takes it out again, reading Unarchive — and the
-/// words ride with the glyphs, for the archive and restore glyphs are
-/// near-twins and the word is how they tell themselves apart. It stands
-/// first in the cluster because its word changes its width, and a button
-/// to its right would drift out of line with the rows around it; the up
-/// and down glyphs never change, and hold the cluster's right edge. Any
-/// account can be archived, whatever it holds or however it stands: there
-/// is no refusal. Like the up and down controls, it stages while the page
-/// waits on the worker. The cluster sits right-aligned in its fixed slot,
-/// so a row's balance keeps its edge whatever its control reads.
+/// The edit row's controls: the worded archive control, then up and down
+/// at its right. The words ride with the glyphs because the archive and
+/// restore glyphs are near-twins. The archive control stands first because
+/// its word changes its width, and a button to its right would drift out
+/// of line; the up and down glyphs never change. Any account can be
+/// archived: there is no refusal.
+fn edit_control_row<'a>(rows: usize, n: usize, staged_archived: bool) -> Row<'a, Message> {
+    Row::with_children(vec![
+        container(ui::button_with(
+            if staged_archived {
+                "Unarchive"
+            } else {
+                "Archive"
+            },
+            theme::Button::Secondary,
+            Size::Small,
+            Some(if staged_archived {
+                Icon::ArchiveRestore
+            } else {
+                Icon::Archive
+            }),
+            Some(WalletMsg::EditArchive(n).into()),
+        ))
+        .id(archive_id(n))
+        .into(),
+        container(move_button(Icon::ArrowUp, n > 0, WalletMsg::EditUp(n)))
+            .id(up_id(n))
+            .into(),
+        container(move_button(
+            Icon::ArrowDown,
+            n + 1 < rows,
+            WalletMsg::EditDown(n),
+        ))
+        .id(down_id(n))
+        .into(),
+    ])
+    .spacing(sp::S8)
+    .align_y(Alignment::Center)
+}
+
+/// The one-line row's controls, right-aligned in their fixed slot, so a
+/// row's balance keeps its edge whatever its control reads.
 fn edit_controls<'a>(
     edit: &'a EditAccounts,
     n: usize,
     staged_archived: bool,
 ) -> Element<'a, Message> {
-    container(
-        Row::with_children(vec![
-            container(ui::button_with(
-                if staged_archived {
-                    "Unarchive"
-                } else {
-                    "Archive"
-                },
-                theme::Button::Secondary,
-                Size::Small,
-                Some(if staged_archived {
-                    Icon::ArchiveRestore
-                } else {
-                    Icon::Archive
-                }),
-                Some(WalletMsg::EditArchive(n).into()),
-            ))
-            .id(archive_id(n))
-            .into(),
-            container(move_button(Icon::ArrowUp, n > 0, WalletMsg::EditUp(n)))
-                .id(up_id(n))
-                .into(),
-            container(move_button(
-                Icon::ArrowDown,
-                n + 1 < edit.rows.len(),
-                WalletMsg::EditDown(n),
-            ))
-            .id(down_id(n))
-            .into(),
-        ])
-        .spacing(sp::S8)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fixed(EDIT_CONTROLS_COL))
-    .align_x(Alignment::End)
-    .id(controls_id(n))
-    .into()
+    container(edit_control_row(edit.rows.len(), n, staged_archived))
+        .width(Length::Fixed(EDIT_CONTROLS_COL))
+        .align_x(Alignment::End)
+        .id(controls_id(n))
+        .into()
 }
 
-/// The name box of the edit list's row `n`: outlined, so it is obvious a
-/// name can be typed here, holding what is staged for the account, and
-/// reading "Name" while nothing is staged yet. While the page waits on the
-/// worker, the box stands as it is, as the page's fields do.
+/// The name box of the edit list's row `n`: outlined, holding what is
+/// staged for the account. While the page waits on the worker, the box
+/// stands as it is, as the page's fields do.
 fn name_box<'a>(model: &Model, n: usize, staged: &'a EditAccount) -> Element<'a, Message> {
-    // The placeholder is the account's default display name — "Account #2",
-    // or an imported account's shortened destination — so an empty box
-    // whispers what the row is, and a named account's box holds the name
-    // the person chose.
+    // The placeholder is the account's default display name, "Account #2"
+    // or an imported account's shortened destination.
     let placeholder = name(model, staged.account);
     let mut box_ = text_input(placeholder.as_str(), &staged.name)
         .font(ty::FIELD.font)
@@ -1175,8 +1107,8 @@ fn move_button<'a>(glyph: Icon, enabled: bool, on_press: WalletMsg) -> Element<'
 }
 
 /// Whether the dashboard offers to copy an account's destination: a
-/// reconciled one's, and an awaiting one's — its address is how the account
-/// gets funded. Any other has Review.
+/// reconciled one's, and an awaiting one's, whose address is how the
+/// account gets funded. Any other has Review.
 fn offers_copy(account: &AccountRow) -> bool {
     matches!(
         account.state,
@@ -2508,7 +2440,7 @@ mod tests {
 
         // In edit mode the whole cluster stands at the right edge and the
         // section label alone at the left, from the widest window down to
-        // the smallest — a phone included, where Cancel and Done hold the
+        // the smallest, a phone included, where Cancel and Done hold the
         // label's line and the two unavailable controls hold the line under
         // them.
         for (width, mut model) in [
@@ -2655,17 +2587,12 @@ mod tests {
                     "account {n}'s box is {box_:?} at {width}"
                 );
                 // The row's pieces: the index under the "#", the shortened
-                // destination, the balance — the last drawn at the right
+                // destination, and the balance, the last drawn at the right
                 // edge the archive control holds. An imported account is not
                 // staged, so every row carries an index and a known balance.
                 let number = n.to_string();
-                let index = index_at(if n == 2 { "—" } else { number.as_str() });
-                let balance = if n == 2 {
-                    *said("—")
-                        .iter()
-                        .max_by(|a, b| a.x.total_cmp(&b.x))
-                        .expect("the balance is drawn")
-                } else {
+                let index = index_at(number.as_str());
+                let balance = {
                     let shown = balance_text(
                         &model,
                         &model.wallet.as_ref().expect("the store").accounts[n],
@@ -2694,7 +2621,7 @@ mod tests {
                     );
                 }
                 // The balance shares the row, right-aligned against the
-                // controls' slot the way the table's balances are — the slot
+                // controls' slot the way the table's balances are: the slot
                 // is fixed, so the edge holds whatever the row's control
                 // reads.
                 let controls = bounds_of(crate::screens::view(&model), size, &controls_id(n))
@@ -2830,7 +2757,7 @@ mod tests {
 
     #[test]
     fn a_dimmed_row_says_archived_after_its_status_word() {
-        // Out of edit mode, a dimmed row's status carries "(archived)" —
+        // Out of edit mode, a dimmed row's status carries "(archived)":
         // the row says why it is set aside. An undimmed row does not.
         let mut model = window(1440.0);
         if let Some(w) = &mut model.wallet {
@@ -2893,9 +2820,9 @@ mod tests {
     }
 
     #[test]
-    fn the_edit_list_stages_an_archive_control_on_every_row_and_veils_what_it_archives() {
+    fn the_edit_list_stages_an_archive_control_on_every_row() {
         // The first row staged archived: its control is drawn as the glyph
-        // that takes an account out again, and the list is still one list —
+        // that takes an account out again, and the list is still one list,
         // no separate place for the archived ones, which stand between their
         // neighbours.
         // (The sample's imported account carries no derivation index, so it

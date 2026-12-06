@@ -1021,11 +1021,9 @@ const CANNOT_SPEND: &str = "This account cannot spend now. An account spends onc
                                 when the wallet opened spends again after Refresh. Choose another \
                                 account, or Refresh the wallet first.";
 
-/// The accounts a spend may be planned from now.
-/// The accounts a spend may be laid out from now, in the wallet's order:
-/// those that can spend, less the accounts the person archived — the
-/// pickers leave a shelved account out, the from-account's among them,
-/// whatever it holds.
+/// The accounts a spend may be planned from now, in the wallet's order:
+/// those that can spend, less the accounts the person archived, as the
+/// pickers leave a shelved account out.
 pub(crate) fn spendable(wallet: Option<&WalletView>) -> impl Iterator<Item = AccountId> + '_ {
     wallet
         .into_iter()
@@ -1651,10 +1649,9 @@ impl App {
         self.leave_page();
         let phone = self.model.phone();
         let wallet = self.model.wallet.as_ref();
-        // The account a page that was given none starts on: the first that is
-        // not archived, as the pickers leave the archived out, so a page's
-        // default never puts a shelved account in the person's way. One asked
-        // for stands, archived or not: the page says what stands.
+        // The account a page that was given none starts on: the first that
+        // is not archived, as the pickers leave the archived out. One asked
+        // for stands, archived or not.
         let first = wallet
             .and_then(|w| w.accounts.iter().find(|a| !a.archived))
             .map(|a| a.id);

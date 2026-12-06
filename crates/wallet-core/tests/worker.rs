@@ -1840,15 +1840,10 @@ fn restoring_and_discovering_derived_accounts() {
 // held account, the keystore's insert-only `Error::Exists` behind it) has no
 // test here, and cannot have one at this seam: `Command::Add` carries no
 // index, and the library chooses the highest stored index plus one, so the
-// account it derives next is never one the store holds. Every store write
-// path open to a test (`create`, `restore`, `add`, the keystore's own
-// insert-only `add`) records an account under the tag its own derivation
-// makes, so no store can hold `tag(master, next)` under a lower index. The
-// refusal is defense in depth, and the library's own `add --account N` tests
-// cover it where an explicit index can reach it
+// account it derives next is never one the store holds. The refusal is
+// defense in depth, and the library's own `add --account N` tests cover it
+// where an explicit index can reach it
 // (mcm-rust-cli-windows, `add_takes_an_explicit_index_and_refuses_one_already_stored`).
-// The interface's handling of such a refusal, when it ever surfaces, is
-// asserted in the application's own tests.
 
 #[test]
 fn an_add_stores_the_next_account_before_it_is_funded() {
@@ -1948,7 +1943,7 @@ fn each_add_takes_the_next_index_and_awaiting_accounts_count_as_stored() {
         "awaiting accounts count as zero: {view:?}"
     );
 
-    // The rows read in the wallet's own order — account 0, then 1, then 2 —
+    // The rows read in the wallet's own order (account 0, then 1, then 2)
     // whatever the tags sort to: the store lists its accounts by tag, and
     // the tags of this seed's accounts sort as 1, 2, 0.
     let numbered: Vec<u32> = view.accounts.iter().filter_map(|r| r.number).collect();
@@ -5388,7 +5383,7 @@ fn the_maximal_index_account_shows_its_full_number_and_sorts_last() {
             position: Some(u32::MAX)
         }
     );
-    // Account 0 first, the maximal account last — by its number, not
+    // Account 0 first, the maximal account last, by its number and not
     // nameless in the store's tag order.
     let numbered: Vec<Option<u32>> = view.accounts.iter().map(|r| r.number).collect();
     assert_eq!(numbered, [Some(0), Some(u32::MAX)], "{view:?}");

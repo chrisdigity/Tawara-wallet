@@ -241,11 +241,11 @@ pub enum Reply {
     /// the library derived it at the highest stored index plus one, wrote
     /// it, and derived its position-0 address before writing, so the
     /// destination below is known at once. `opened` is the wallet as it
-    /// opened again, with the new account's row in it. An `Err` says why the
-    /// wallet would not open again (the store stays open on its own, with
-    /// the library's page as its notice), or why the store could not be read
-    /// back (then it is closed, and [`Event::Locked`] follows): the add
-    /// stands either way.
+    /// opened again, with the new account's row in it. An `Err` says why
+    /// the wallet would not open again (the store stays open on its own,
+    /// with the library's page as its notice), or why the store could not
+    /// be read back (then it is closed, and [`Event::Locked`] follows): the
+    /// add stands either way.
     Added {
         /// The account index the account was derived at: the library's
         /// choice.

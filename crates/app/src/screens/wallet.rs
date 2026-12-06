@@ -745,10 +745,9 @@ fn number_of(model: &Model, id: AccountId) -> Option<u32> {
 }
 
 /// An account's name: the one the person chose for it, in the
-/// personalization beside the store, or — when they have not named it — the
-/// account's index, as the command line names it ("Account #2"), or, for an
-/// imported account, which has no index to show, its destination's first and
-/// last six characters, as it has always read.
+/// personalization the store's document holds, or else the account's index,
+/// as the command line names it ("Account #2"), or, for an imported account
+/// with no index, its shortened destination.
 fn name(model: &Model, id: AccountId) -> String {
     match number_of(model, id) {
         // The chosen name wins; without one the account is its number, as
@@ -829,8 +828,8 @@ pub(crate) const CHECKING: &str = "Checking…";
 
 /// An account's state in a word or two, and its colour. The library's report
 /// for a state that needs one is on the account's own page. An account
-/// awaiting balance reads as the normal state it is — "New Account", the
-/// row it has always had — never as paused.
+/// awaiting balance reads as the normal state it is ("New Account", the row
+/// it has always had), never as paused.
 fn status(row: &AccountRow) -> (&'static str, iced::Color) {
     state_status(&row.state)
 }
@@ -856,17 +855,17 @@ fn state_status(state: &AccountState) -> (&'static str, iced::Color) {
 
 /// Whether an archived account's row is drawn in normal operation: no, when
 /// the store knows it holds nothing and nothing is in flight, and yes,
-/// dimmed, in its stored position, for every other state
-/// ([`personalization::archived_drawn`], which holds the rule).
+/// dimmed, in its stored position, for every other state.
+/// [`personalization::archived_drawn`] holds the state rule.
 #[must_use]
 pub(crate) fn dimmed(row: &AccountRow) -> bool {
     row.archived && personalization::archived_drawn(&row.state)
 }
 
-/// Whether an account is offered by a picker: the send from-account, receive
-/// and stake choices, and a phone card's send from it. Accounts the person
-/// archived are left out of all of them, whatever they hold — a shelved
-/// account is not acted on by accident — while one asked for by name stands.
+/// Whether an account is offered by a picker: the send from-account,
+/// receive and stake choices, and a phone card's send from it. Accounts
+/// the person archived are left out of all of them; one asked for by name
+/// stands.
 #[must_use]
 pub(crate) fn pickable(row: &AccountRow) -> bool {
     !row.archived
@@ -965,9 +964,9 @@ mod tests {
     fn an_awaiting_account_reads_as_a_new_account_whatever_its_position() {
         // The library's awaiting partition only ever holds never-signed
         // accounts, so every awaiting row is at key position 0 and reads
-        // exactly as a new account always has — the wallet's own account 0
-        // and any later one alike. One the store signed from and the chain
-        // no longer finds is a divergence, and never reads this way.
+        // as a new account always has, at any position. One the store
+        // signed from and the chain no longer finds is a divergence, and
+        // never reads this way.
         for position in [Some(0), Some(1), Some(7), None] {
             assert_eq!(
                 state_status(&AccountState::AwaitingBalance { position }),

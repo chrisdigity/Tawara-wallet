@@ -188,7 +188,7 @@ pub enum Command {
     /// no index, so the interface can never offer one. It needs the wallet
     /// open (the master seed, like any acting command) and answers with
     /// [`crate::Reply::Added`]; an account the store already holds is
-    /// refused as a reply, and nothing was written twice.
+    /// refused, and nothing was written twice.
     Add,
     /// Store the account personalization the interface settled on: one
     /// versioned document, written to the open store's wallet-scoped

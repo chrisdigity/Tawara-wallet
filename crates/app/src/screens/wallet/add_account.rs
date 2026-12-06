@@ -2,8 +2,8 @@
 // Licensed under the Mochimo Cryptocurrency Engine License Agreement 1.0; see LICENSE.md.
 
 //! Add an account: one click stores the next account in this wallet's index
-//! chain before it is funded — the library's own add, which needs no node
-//! and no balance — and account discovery, recovery-only: a sweep of the
+//! chain before it is funded (the library's own add, which needs no node
+//! and no balance), and account discovery, recovery-only: a sweep of the
 //! derived accounts this store's seed makes, and adding the ones the chain
 //! holds that the store does not.
 
@@ -97,8 +97,7 @@ pub fn view<'a>(
 
 /// Discovery, recovery-only: a sweep of the derived accounts this store's
 /// seed makes, and adding the ones the chain holds that the store does not.
-/// A new account is not paid into existence here any more — Add account
-/// above stores one before it is funded.
+/// Storing a new account before it is funded is Add account above.
 fn discovery<'a>(a: &'a AddAccountPage, idle: bool, compact: bool) -> Element<'a, Message> {
     let mut to = text_input("", &a.to)
         .font(ty::MONO.font)
@@ -310,7 +309,7 @@ fn found_stacked<'a>(model: &'a Model, rows: &'a [Discovered]) -> Element<'a, Me
 }
 
 /// What a found account offers: that it is in this store, that it can be
-/// added, or nothing — an account the chain does not hold is not paid into
+/// added, or nothing. An account the chain does not hold is not paid into
 /// existence here; Add account above stores one before it is funded.
 fn found_action<'a>(model: &'a Model, found: &Discovered) -> Element<'a, Message> {
     if found.held {

@@ -219,9 +219,8 @@ fn table_of(model: &Model) -> bool {
 static NO_REFUSALS: BTreeMap<(usize, RefusedField), String> = BTreeMap::new();
 
 /// The accounts a spend may be laid out from now, in the wallet's order.
-/// Accounts the person archived are left out, whatever they hold: this is
-/// the from-account picker, and a shelved account is not spent from by
-/// accident.
+/// Accounts the person archived are left out, as the from-account picker
+/// does not offer a shelved account.
 fn spendable_of(model: &Model) -> Vec<AccountId> {
     crate::app::spendable(model.wallet.as_ref()).collect()
 }
@@ -236,8 +235,7 @@ fn cannot_spend<'a>(
 ) -> Option<Element<'a, Message>> {
     if let Some(id) = blocked {
         // The account asked for is archived: the pickers leave it out, and
-        // the page says so and where the control that puts it back stands,
-        // rather than speaking of reconciliation it does not need.
+        // the page says so and where the control that puts it back stands.
         if row_of(model, id).is_some_and(|a| a.archived) {
             return Some(ui::warning_callout(
                 "The account chosen is archived",

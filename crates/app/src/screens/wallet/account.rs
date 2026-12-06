@@ -122,9 +122,8 @@ fn panel<'a>(
             )],
         ),
         // In sync and able to spend: Send from it, unless the person has
-        // archived the account, as the pickers leave it out of — its page
-        // offers no send from it either. Receive stays: funds may yet reach
-        // it, and looking at it is never acting on it.
+        // archived the account, as the pickers leave archived accounts out.
+        // Receive stays: funds may yet reach it.
         AccountState::InSync { .. } if account.spendable => {
             let mut buttons = Vec::new();
             if pickable(account) {
@@ -501,9 +500,8 @@ mod tests {
     #[test]
     fn an_archived_accounts_page_keeps_receive_and_offers_no_send_from_it() {
         // The send pickers leave a shelved account out, so its own page
-        // offers no send from it either, as its row's card does not. Receive
-        // stays: funds may yet reach it, and looking at it is never acting
-        // on it.
+        // offers no send from it either, as its row's card does not.
+        // Receive stays: funds may yet reach it.
         let mut wallet = sample::wallet_view();
         let id = wallet.accounts[0].id;
         wallet.accounts[0].archived = true;
@@ -522,8 +520,8 @@ mod tests {
     #[test]
     fn a_named_account_reads_its_name_and_an_unnamed_one_its_number() {
         // The page's title line names the account: by the name the person
-        // chose, or — when they have not — by the account's index, as the
-        // command line names it. The origin line is unaffected.
+        // chose, or else by the account's index, as the command line names
+        // it. The origin line is unaffected.
         let wallet = sample::wallet_view();
         let accounts = wallet.accounts.clone();
         let named = wallet.clone();

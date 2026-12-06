@@ -722,8 +722,8 @@ pub struct WalletPage {
     pub choosing: bool,
     /// The accounts in edit mode, when it is open: the names, the order and
     /// the archive states being staged, not yet saved. Opened by the pencil
-    /// beside "Add account", saved once by Done, discarded by Cancel — and
-    /// discarded by leaving the page, which replaces it.
+    /// beside "Add account", saved once by Done, and discarded by Cancel or
+    /// by leaving the page, which replaces it.
     pub edit: Option<EditAccounts>,
 }
 
@@ -1416,6 +1416,9 @@ impl Model {
     }
 
     /// The store's view, as the application holds it: the personalization
+    /// the store's document holds rides in with the view, its rows already
+    /// ordered and annotated by the worker's merge, so every surface
+    /// reads them at once.
     pub(crate) fn set_wallet(&mut self, view: WalletView) {
         self.personalization = view.personalization.clone();
         self.wallet = Some(view);

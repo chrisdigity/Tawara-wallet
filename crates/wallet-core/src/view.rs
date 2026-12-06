@@ -161,12 +161,12 @@ pub enum AccountState {
     /// record at key position 0 with no reservation and no retained settle,
     /// for which the chain explicitly answered "account not found". It
     /// counts as holding nothing until it is first paid, and the first
-    /// reconciliation that shows it makes it an ordinary account — nothing
+    /// reconciliation that shows it makes it an ordinary account: nothing
     /// is written and nothing is flipped. `position` is the account's place
     /// in the wallet's index chain, as the store's own view carries it
     /// (`AccountView::account_index`): `Some(0)` is the wallet's original
-    /// account, a later one a prepared destination, and `None` an account
-    /// in no index chain (an imported one).
+    /// account, a later one a prepared destination, and `None` an imported
+    /// account.
     AwaitingBalance { position: Option<u32> },
     /// Nothing has asked a node about it: no node is chosen.
     NotReconciled,
@@ -668,13 +668,12 @@ pub struct AccountRow {
     /// does not say whether a spend is outstanding, and this does, so that the
     /// polls carry on for a wallet opened during an outage (see [`Watch`]).
     pub reserved: bool,
-    /// Whether the person has archived the account, as the personalization
-    /// beside the store holds it (`crate::personalization`). The worker
-    /// builds every row with it `false` — the file is the application's, and
-    /// the worker never learns of it — and the application's merge annotates
-    /// the rows it is given from the file. Surfaces draw by it: edit mode
-    /// lists every account by it dimmed, and normal operation hides an
-    /// archived one the store knows holds nothing.
+    /// Whether the person has archived the account, as the store's
+    /// personalization document holds it (`crate::personalization`). The
+    /// worker builds every row with it `false`, and the merge of the saved
+    /// document annotates the rows before a view is carried; edit mode lists
+    /// every archived account dimmed, and normal operation hides one the
+    /// store knows holds nothing.
     pub archived: bool,
 }
 

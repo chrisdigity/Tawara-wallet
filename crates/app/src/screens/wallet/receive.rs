@@ -60,9 +60,8 @@ pub fn view<'a>(
         .as_ref()
         .map_or(&[][..], |w| w.accounts.as_slice());
     // Every destination with its balance; a tap chooses it, and its code is
-    // drawn below. Accounts the person archived are left out, whatever they
-    // hold: this is the picker, and funds reach a shelved account by any
-    // path that pays it, not by choosing it here.
+    // drawn below. Accounts the person archived are left out; funds reach a
+    // shelved account by paying it, not by choosing it here.
     let accounts: Vec<&AccountRow> = accounts.iter().filter(|a| pickable(a)).collect();
     let mut list = column![].spacing(sp::S8);
     for account in &accounts {

@@ -22,7 +22,7 @@
 //! - **Wallet.** `Wallet::open` reconciled every account: the ones the node
 //!   confirmed can spend, the ones it could not explain are set aside and
 //!   refused by name (the library's I4), and the ones stored before they
-//!   were funded are the awaiting partition, listed calmly.
+//!   were funded are the awaiting partition, shown as ordinary rows.
 //!
 //! # Opening the wallet
 //!
@@ -1127,7 +1127,7 @@ fn copy_held(store: &Keystore<Disk>, tag: &Tag, spent_index: u32) -> bool {
 /// and at least one because the node did not answer, the node is reported
 /// silent and the rows are left unreconciled. When the node answered
 /// "account not found" for every account (one whose every account was
-/// emptied — a store nobody has paid opens as a wallet now), the notice is
+/// emptied; a store nobody has paid opens as a wallet now), the notice is
 /// the library's "THIS STORE IS NOT WHOLE", naming each. Anything else is
 /// the library's own "WALLET WILL NOT START" page.
 fn refused_notice(rows: &mut [AccountRow], refusal: StartupRefusal) -> Option<Notice> {
@@ -1213,16 +1213,16 @@ fn wallet_rows<T: Transport>(wallet: &Wallet<Disk, T>) -> Result<Vec<AccountRow>
 /// partition, joined with the account's place in the wallet's index chain
 /// from the store's read-only view (`AccountView::account_index`).
 fn awaiting_state(store: &Keystore<Disk>, tag: &Tag) -> AccountState {
-    let position = store.view(tag).ok().flatten().and_then(|v| v.account_index);
-    AccountState::AwaitingBalance { position }
+    AccountState::AwaitingBalance {
+        position: recorded_number(store, tag),
+    }
 }
 
 /// What a read leaves for an account the open wallet holds as awaiting
-/// balance. "Account not found" is the answer the open already explained as
-/// awaiting balance, and the read says no more than that: the row keeps the
-/// awaiting state the library's partition made it, so a prepared account
-/// never reads as a divergence. Any other reading — the chain now showing
-/// the account, or a real divergence — is what the read says.
+/// balance. "Account not found" is the answer the open already explained
+/// as awaiting balance, so the row keeps the awaiting state the library's
+/// partition made it, and a prepared account never reads as a divergence.
+/// Any other reading is what the read says.
 fn awaiting_read<T: Transport>(
     wallet: &Wallet<Disk, T>,
     tag: &Tag,
@@ -1537,8 +1537,8 @@ impl<C: Connect> Worker<C> {
             },
         };
         // The wallet's own order, for every reply's rows: derived accounts
-        // by the number their records state — the order the pages name
-        // ("Recovery phrase · account N") — then accounts with no number in
+        // by the number their records state (the order the pages name,
+        // "Recovery phrase · account N"), then accounts with no number in
         // the store's own order (imported ones, and derived ones beyond the
         // derivation search's ceiling). The store lists its accounts by tag,
         // which reads as no order at all.
@@ -3102,7 +3102,7 @@ impl<C: Connect> Worker<C> {
                 return Reply::Refused(no_master());
             };
             // The library is the sole chooser of the index: the command
-            // carries none, so the interface can never offer one.
+            // carries none.
             let next = match cli::add::next_account_index(store) {
                 Ok(next) => next,
                 Err(e) => return refused(RefusalKind::Library, text::refusal(e)),

@@ -178,7 +178,8 @@ pub fn landed_view() -> WalletView {
 
 /// A wallet just made, its one account stored before it is funded: the
 /// library partitioned it as awaiting balance at open, and there is no
-/// notice — an account the chain has not answered for never blocks startup.
+/// notice, an account the chain has not answered for never blocking
+/// startup.
 #[must_use]
 pub fn new_view() -> WalletView {
     WalletView {
