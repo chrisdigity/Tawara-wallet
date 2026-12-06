@@ -12937,18 +12937,6 @@ mod tests {
             .collect()
     }
 
-    /// An account's destination as a row draws it shortened: its first and
-    /// last six characters with an ellipsis between.
-    fn short_destination(account: AccountId) -> String {
-        let full = drawn_destination(account);
-        let chars: Vec<char> = full.chars().collect();
-        format!(
-            "{}…{}",
-            chars[..6].iter().collect::<String>(),
-            chars[chars.len() - 6..].iter().collect::<String>()
-        )
-    }
-
     /// The text the screen draws, whole.
     fn drawn_texts(app: &App) -> Vec<String> {
         crate::harness::texts(crate::screens::view(&app.model), (1440.0, 1200.0))
@@ -13185,7 +13173,7 @@ mod tests {
             assert!(
                 drawn
                     .iter()
-                    .any(|line| line == &short_destination(*account)),
+                    .any(|line| line == &drawn_destination(*account)),
                 "{account:?} stands in the list: {drawn:?}"
             );
         }

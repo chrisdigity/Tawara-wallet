@@ -175,6 +175,21 @@ fn on(page: Page) -> Model {
     m
 }
 
+/// `model` with the accounts card in edit mode, staged as the Edit button
+/// leaves it: every account that carries a derivation index, in the saved
+/// display order.
+fn editing(mut model: Model) -> Model {
+    let wallet = model.wallet.as_ref().expect("the sample store");
+    let draft = tawara_wallet_core::personalization::EditAccounts::open(
+        &model.personalization,
+        &wallet.accounts,
+    );
+    if let Screen::Wallet(page) = &mut model.screen {
+        page.edit = Some(draft);
+    }
+    model
+}
+
 fn read<T>(value: T) -> Explored<T> {
     Explored {
         last: Some(Ok(value)),
@@ -609,6 +624,9 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
         ("s8-opening", FIRST_RUN, opening),
         ("s8-reconciling", FIRST_RUN, reconciling),
         ("w1-wallet", DASHBOARD, wallet()),
+        // The accounts card in edit mode: Add account hidden, Cancel and
+        // Done at the top right, and the four-column edit table below.
+        ("w1-wallet-edit", DASHBOARD, editing(wallet())),
         // The same table with the first destination's copy box focused, as
         // Tab leaves it: the box shows while its destination is hovered or
         // the box itself holds the focus.
@@ -930,6 +948,11 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
         ("narrow-s4-phrase", SMALLEST, with(Screen::Phrase(phrase()))),
         ("narrow-w1-wallet", DASHBOARD_NARROW, wallet()),
         (
+            "narrow-w1-wallet-edit",
+            DASHBOARD_NARROW,
+            editing(wallet()),
+        ),
+        (
             "narrow-w3-add-account",
             DASHBOARD_NARROW,
             on(Page::AddAccount(AddAccountPage {
@@ -968,8 +991,9 @@ const SHORT_PHONE: u32 = 640;
 /// pages are among them, To, Amount, Review, Sign and Sent, so that the foot
 /// of each, with its button, is in an image. The recovery phrase is not: its
 /// frame fits 390 by 844 without scrolling.
-const PHONE_ENDS: [&str; 14] = [
+const PHONE_ENDS: [&str; 15] = [
     "w1-wallet",
+    "w1-wallet-edit",
     "w2-receive",
     "w4-send-to",
     "w4-send-amount",
