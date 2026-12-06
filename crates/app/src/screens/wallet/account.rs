@@ -37,17 +37,26 @@ pub fn view<'a>(
     };
     let shown = destination(account.id);
     let (word, ink) = status(account);
+    // An archived account's page is read-only: its destination stands plain,
+    // with no copy affordance.
+    let address: Element<'a, Message> = if account.archived {
+        t(shown, ty::MONO_WORD, color::TEXT_PRIMARY)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .into()
+    } else {
+        destination_with_copy(
+            page,
+            shown,
+            ty::MONO_WORD,
+            color::TEXT_PRIMARY,
+            iced::widget::Id::new("account-copy"),
+        )
+    };
     let figures = ui::card_for(
         model.compact(),
         column![
             ui::section_label("Destination"),
-            destination_with_copy(
-                page,
-                shown,
-                ty::MONO_WORD,
-                color::TEXT_PRIMARY,
-                iced::widget::Id::new("account-copy"),
-            ),
+            address,
             ui::divider(),
             figure("Balance", balance_text(model, account, "not known", true)),
             figure("Next key", format!("#{}", account.index)),
@@ -74,19 +83,22 @@ pub fn view<'a>(
     // The name is part of a Base58 destination, so it is not set in the
     // title's capitals. An account with no balance is offered no check:
     // nothing can be asked of it that could work, and Receive is the one
-    // action its page allows.
-    let header = if matches!(account.state, AccountState::AwaitingBalance { .. }) {
-        Vec::new()
-    } else {
-        vec![action(
-            model,
-            "Check now",
-            theme::Button::Secondary,
-            Size::Header,
-            Some(Icon::Refresh),
-            WalletMsg::Check(account.id),
-        )]
-    };
+    // action its page allows. An archived account is offered no check
+    // either: a check can settle a landed spend and write, and the page is
+    // read-only.
+    let header =
+        if account.archived || matches!(account.state, AccountState::AwaitingBalance { .. }) {
+            Vec::new()
+        } else {
+            vec![action(
+                model,
+                "Check now",
+                theme::Button::Secondary,
+                Size::Header,
+                Some(Icon::Refresh),
+                WalletMsg::Check(account.id),
+            )]
+        };
     frame(
         model,
         page,
@@ -293,8 +305,21 @@ fn panel<'a>(
             Vec::new(),
         ),
     };
-    let mut panel = column![callout].spacing(sp::S16);
-    if !buttons.is_empty() {
+    // An archived account's page says why it is read-only, above the state
+    // it holds. Every acting control is hidden: the state's own buttons and
+    // the header's check are not drawn.
+    let mut panel = column![].spacing(sp::S16);
+    if account.archived {
+        panel = panel.push(ui::accent_callout(
+            Icon::Archive,
+            "This account is archived.",
+            "It is out of the accounts table and out of every acting operation: Send, Settle, \
+             Re-sign, Submit, Receive and Check now are hidden. Unarchive it in Edit mode to \
+             bring it back.",
+        ));
+    }
+    panel = panel.push(callout);
+    if !buttons.is_empty() && !account.archived {
         if model.compact() {
             // On a phone the buttons wrap onto the next line when the row is
             // too narrow. Each sits in a container with an id so the tests can
@@ -498,23 +523,64 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_accounts_page_keeps_receive_and_offers_no_send_from_it() {
-        // The send pickers leave a shelved account out, so its own page
-        // offers no send from it either, as its row's card does not.
-        // Receive stays: funds may yet reach it.
+    fn an_archived_accounts_page_is_read_only() {
+        // An archived account is out of every acting operation: its page
+        // keeps the archive callout, the destination, the balance and the
+        // state, and draws no Send, Settle, Re-sign, Submit, Receive or
+        // Check now. The destination offers no copy affordance.
         let mut wallet = sample::wallet_view();
         let id = wallet.accounts[0].id;
         wallet.accounts[0].archived = true;
         let model = phone(wallet, id, None);
-        let drawn: Vec<String> = texts(crate::screens::view(&model), (360.0, 1200.0))
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
+        let drawn = drawn(&model);
         assert!(
-            !drawn.iter().any(|line| line == "Send from it"),
+            drawn.iter().any(|line| line == "This account is archived."),
             "{drawn:?}"
         );
-        assert!(drawn.iter().any(|line| line == "Receive"), "{drawn:?}");
+        for gone in [
+            "Send from it",
+            "Settle",
+            "Re-sign",
+            "Submit saved artifact",
+            "Check now",
+        ] {
+            assert!(
+                !drawn.iter().any(|line| line == gone),
+                "{gone} is offered on an archived account's page: {drawn:?}"
+            );
+        }
+        // Receive is a tab on the phone, so the panel's own buttons are read
+        // by their ids: an archived account draws none of them.
+        assert!(
+            find_bounds(crate::screens::view(&model), TALL, &button_id(0)).is_none(),
+            "the archived page draws a panel button: {drawn:?}"
+        );
+        assert!(
+            find_bounds(
+                crate::screens::view(&model),
+                TALL,
+                &iced::widget::Id::new("account-copy")
+            )
+            .is_none(),
+            "the archived destination offers a copy"
+        );
+    }
+
+    #[test]
+    fn an_archived_account_with_a_landed_spend_offers_no_settle() {
+        let mut wallet = sample::landed_view();
+        let id = wallet.accounts[1].id;
+        wallet.accounts[1].archived = true;
+        let model = phone(wallet, id, None);
+        let drawn = drawn(&model);
+        assert!(
+            !drawn.iter().any(|line| line == "Settle"),
+            "Settle is offered: {drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|line| line == "This account is archived."),
+            "{drawn:?}"
+        );
     }
 
     #[test]
@@ -547,9 +613,10 @@ mod tests {
         let accounts = wallet.accounts.clone();
         let named = wallet.clone();
         let mut model = phone(named.clone(), accounts[0].id, None);
-        model
-            .personalization
-            .set_name(accounts[0].number.expect("a numbered account"), Some("Savings".to_owned()));
+        model.personalization.set_name(
+            accounts[0].number.expect("a numbered account"),
+            Some("Savings".to_owned()),
+        );
         let drawn: Vec<String> = texts(crate::screens::view(&model), (360.0, 1200.0))
             .into_iter()
             .map(|(text, _)| text)

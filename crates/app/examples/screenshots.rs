@@ -190,6 +190,17 @@ fn editing(mut model: Model) -> Model {
     model
 }
 
+/// `model` with its first account archived, as the archive section's samples
+/// draw it: funded, so the section shows outside edit mode too, and staged
+/// archived when edit mode opens.
+fn archived(mut model: Model) -> Model {
+    if let Some(wallet) = &mut model.wallet {
+        wallet.accounts[0].archived = true;
+    }
+    model.personalization.set_archived(0, true);
+    model
+}
+
 fn read<T>(value: T) -> Explored<T> {
     Explored {
         last: Some(Ok(value)),
@@ -627,6 +638,15 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
         // The accounts card in edit mode: Add account hidden, Cancel and
         // Done at the top right, and the four-column edit table below.
         ("w1-wallet-edit", DASHBOARD, editing(wallet())),
+        // The archive section: an archived funded account stands below the
+        // main table, outside edit mode and inside it, where Unarchive is its
+        // only control. With nothing archived the section is absent.
+        ("w1-wallet-archive", DASHBOARD, archived(wallet())),
+        (
+            "w1-wallet-archive-edit",
+            DASHBOARD,
+            editing(archived(wallet())),
+        ),
         // The same table with the first destination's copy box focused, as
         // Tab leaves it: the box shows while its destination is hovered or
         // the box itself holds the focus.
@@ -741,6 +761,17 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
                 account: accounts[2].id,
                 report: None,
             })),
+        ),
+        // An archived account's page: the archive callout, the destination
+        // plain with no copy affordance, and no acting control -- no Check
+        // now, Send, Receive, Settle, Re-sign or Submit.
+        (
+            "w7-account-archived",
+            DASHBOARD,
+            archived(on(Page::Account(AccountPage {
+                account: accounts[0].id,
+                report: None,
+            }))),
         ),
         (
             "w8-resign",
@@ -953,12 +984,31 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
             editing(wallet()),
         ),
         (
+            "narrow-w1-wallet-archive",
+            DASHBOARD_NARROW,
+            archived(wallet()),
+        ),
+        (
+            "narrow-w1-wallet-archive-edit",
+            DASHBOARD_NARROW,
+            editing(archived(wallet())),
+        ),
+        (
             "narrow-w3-add-account",
             DASHBOARD_NARROW,
             on(Page::AddAccount(AddAccountPage {
                 found: Some(sample::discovered()),
                 ..AddAccountPage::default()
             })),
+        ),
+        // The read-only archived account page as a stacked window draws it.
+        (
+            "narrow-w7-account-archived",
+            DASHBOARD_NARROW,
+            archived(on(Page::Account(AccountPage {
+                account: accounts[0].id,
+                report: None,
+            }))),
         ),
         ("narrow-w4-send", DASHBOARD_NARROW, compose()),
         ("narrow-e1-explorer", DASHBOARD_NARROW, explorer()),
@@ -991,9 +1041,11 @@ const SHORT_PHONE: u32 = 640;
 /// pages are among them, To, Amount, Review, Sign and Sent, so that the foot
 /// of each, with its button, is in an image. The recovery phrase is not: its
 /// frame fits 390 by 844 without scrolling.
-const PHONE_ENDS: [&str; 15] = [
+const PHONE_ENDS: [&str; 17] = [
     "w1-wallet",
     "w1-wallet-edit",
+    "w1-wallet-archive",
+    "w1-wallet-archive-edit",
     "w2-receive",
     "w4-send-to",
     "w4-send-amount",

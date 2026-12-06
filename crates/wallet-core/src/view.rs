@@ -671,9 +671,10 @@ pub struct AccountRow {
     /// Whether the person has archived the account, as the store's
     /// personalization document holds it (`crate::personalization`). The
     /// worker builds every row with it `false`, and the merge of the saved
-    /// document annotates the rows before a view is carried; edit mode lists
-    /// every archived account dimmed, and normal operation hides one the
-    /// store knows holds nothing.
+    /// document annotates the rows before a view is carried; outside edit
+    /// mode the account leaves the main table for the archive section when it
+    /// holds a confirmed positive balance, and edit mode lists it staged
+    /// archived.
     pub archived: bool,
 }
 
@@ -895,6 +896,33 @@ mod tests {
         held.reserved = true;
         empty.accounts = vec![spent, held];
         assert_eq!(empty.total(), Total::Unknown);
+    }
+
+    #[test]
+    fn an_archived_accounts_funds_stay_in_the_total() {
+        let row = |balance, archived| AccountRow {
+            id: AccountId::from_tag([2; 20]),
+            kind: AccountKind::Derived,
+            index: 0,
+            state: AccountState::InSync { balance },
+            spendable: false,
+            number: Some(0),
+            reserved: false,
+            archived,
+        };
+        let mut view = WalletView {
+            dir: PathBuf::new(),
+            accounts: vec![row(7, false), row(5, true)],
+            opened: false,
+            notice: None,
+            settled: Vec::new(),
+            next_account: None,
+            personalization: crate::personalization::Document::default(),
+        };
+        assert_eq!(view.total(), Total::Whole(12), "the archived funds count");
+        // Archiving the last active account changes nothing about the sum.
+        view.accounts[0].archived = true;
+        assert_eq!(view.total(), Total::Whole(12));
     }
 
     fn outstanding(reservation: ReservationState) -> AccountState {

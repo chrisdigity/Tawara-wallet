@@ -278,21 +278,47 @@ impl Document {
     }
 }
 
-/// Whether an archived account in `state` stands in normal operation, dimmed,
-/// in its stored position. It does, unless the store knows it holds nothing
-/// and nothing is in flight -- in sync at zero balance, or awaiting first
-/// balance. Every other state keeps it drawn: a non-zero balance, a spend
-/// outstanding or landed, a divergence, or no reconciliation yet -- an unknown
-/// balance is never treated as an empty one. Funds reaching an archived
-/// account by any path put it in one of those states, so the next background
-/// check draws its row again. Edit mode draws every account, whatever this
-/// says, and the wallet's total counts every account.
+/// Whether an archived account shows in the archive section outside edit
+/// mode: its balance is known and positive. The balance a state holds is
+/// the read's own, whatever stands on the account -- a spend outstanding or
+/// landed carries it as much as an account in sync -- so an account that
+/// provably holds funds mid-spend shows. A zero balance, an awaiting
+/// account, and a balance no read has confirmed -- diverged or never
+/// reconciled -- all count as hidden, so the section never appears for funds
+/// it cannot state. A balance check in flight is the interface's to hide.
+/// Edit mode shows every account staged archived, whatever this says, and the
+/// wallet's total counts every account.
 #[must_use]
-pub fn archived_drawn(state: &AccountState) -> bool {
-    !matches!(
-        state,
-        AccountState::InSync { balance: 0 } | AccountState::AwaitingBalance { .. }
-    )
+pub fn archive_visible(state: &AccountState) -> bool {
+    state.balance().is_some_and(|balance| balance > 0)
+}
+
+/// The archive section's rows, in derivation index order: outside edit mode
+/// (`staged` is `None`) the archived accounts with a confirmed positive
+/// balance ([`archive_visible`]); inside edit mode (`staged` is `Some`) every
+/// account the draft stages archived, whatever its balance. An empty result
+/// means the section is not drawn at all. The rows are the live rows, so
+/// balances and states keep moving under the section; the staging decides
+/// only which of them show.
+#[must_use]
+pub fn archive_rows<'a>(
+    rows: &'a [AccountRow],
+    staged: Option<&EditAccounts>,
+) -> Vec<&'a AccountRow> {
+    let mut held: Vec<&AccountRow> = match staged {
+        Some(draft) => draft
+            .rows
+            .iter()
+            .filter(|row| row.archived)
+            .filter_map(|row| rows.iter().find(|live| live.id == row.account))
+            .collect(),
+        None => rows
+            .iter()
+            .filter(|row| row.archived && archive_visible(&row.state))
+            .collect(),
+    };
+    held.sort_by_key(|row| row.number.unwrap_or(u32::MAX));
+    held
 }
 
 /// The document's order applied to `rows`: the accounts the order lists,
@@ -307,9 +333,8 @@ pub fn archived_drawn(state: &AccountState) -> bool {
 /// the data, and the names the document holds are read from it as rows are
 /// drawn, so a row's state may move under it while its place does not. The
 /// archive flag the document holds for an account is read onto its row, and
-/// the rows keep their flags whatever their state, so an account funds
-/// reach again is drawn again, by the surfaces that hide an archived one
-/// they know holds nothing.
+/// the rows keep their flags whatever their state, so the archive section can
+/// draw an account whose funds arrive after it was put away.
 pub fn merge(rows: &mut [AccountRow], document: &Document) {
     for row in rows.iter_mut() {
         row.archived = row.number.is_some_and(|index| document.archived(index) == Some(true));
@@ -347,8 +372,8 @@ pub struct EditAccount {
     pub number: u32,
     /// The name typed for it, as typed: cleaned only when Done saves.
     pub name: String,
-    /// Whether the account is staged archived. The row is drawn dimmed
-    /// while it stands.
+    /// Whether the account is staged archived. The archive section draws it
+    /// while it stands, and the edit list leaves it out.
     pub archived: bool,
 }
 
@@ -401,6 +426,58 @@ impl EditAccounts {
         }
     }
 
+    /// The staged rows that are not archived, in the display order being
+    /// staged, each with its position in [`EditAccounts::rows`]: the edit
+    /// list's rows. The order staged comes first, then any active account it
+    /// does not name -- a new one -- in the order the rows stand. A staged
+    /// archived row is never among them; it is [`EditAccounts::archived`]'s.
+    #[must_use]
+    pub fn active(&self) -> Vec<(usize, &EditAccount)> {
+        self.active_positions()
+            .into_iter()
+            .map(|n| (n, &self.rows[n]))
+            .collect()
+    }
+
+    /// The staged rows that are archived, each with its position in
+    /// [`EditAccounts::rows`], in derivation index order. The archive
+    /// section draws these, whatever their balance, and never reorders them.
+    #[must_use]
+    pub fn archived(&self) -> Vec<(usize, &EditAccount)> {
+        let mut held: Vec<(usize, &EditAccount)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.archived)
+            .collect();
+        held.sort_by_key(|(_, row)| row.number);
+        held
+    }
+
+    /// The positions in [`EditAccounts::rows`] of the active staged rows, in
+    /// the display order being staged.
+    fn active_positions(&self) -> Vec<usize> {
+        let mut held = Vec::new();
+        if let Some(order) = &self.order {
+            for index in order {
+                if let Some(n) = self
+                    .rows
+                    .iter()
+                    .position(|row| row.number == *index && !row.archived)
+                    && !held.contains(&n)
+                {
+                    held.push(n);
+                }
+            }
+        }
+        for (n, row) in self.rows.iter().enumerate() {
+            if !row.archived && !held.contains(&n) {
+                held.push(n);
+            }
+        }
+        held
+    }
+
     /// The staged row `n`'s name set to `text`, as typed.
     pub fn rename(&mut self, n: usize, text: String) {
         if let Some(row) = self.rows.get_mut(n) {
@@ -408,30 +485,17 @@ impl EditAccounts {
         }
     }
 
-    /// The staged row `n` moved one place: up, unless it is the first, or
-    /// down, unless it is the last. A staged archived row is not in the
-    /// display list and does not move; an active row moves past one without
-    /// moving the archive. Nothing else staged changes its relative place.
-    /// The display order is written from the active rows as they then stand,
-    /// so an account a saved order does not name -- one added since -- keeps
-    /// the place the swap gives it, and the first swap with no custom order
-    /// writes the index-ordered list even if the rows are swapped straight
-    /// back.
+    /// The staged row `n` moved one place among the active rows: up, unless
+    /// it is the first, or down, unless it is the last. A staged archived row
+    /// is not in the list and does not move; an active row moves past one
+    /// without moving the archive. Nothing else staged changes its relative
+    /// place. The display order is written from the active rows as they then
+    /// stand, so an account a saved order does not name -- one added since --
+    /// keeps the place the swap gives it, and the first swap with no custom
+    /// order writes the index-ordered list even if the rows are swapped
+    /// straight back.
     pub fn swap(&mut self, n: usize, down: bool) {
-        // The display list as it stands: the order staged when one is, else
-        // the active rows in the order they came. It is written back whole,
-        // so an account the saved order does not name -- one added since --
-        // moves with the rest instead of being offered a move the order
-        // would discard. The first swap with no order still writes the
-        // index-ordered list, even if the rows are swapped straight back.
-        // An archived row is not in the display list and does not move.
-        let active: Vec<usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| !row.archived)
-            .map(|(n, _)| n)
-            .collect();
+        let active = self.active_positions();
         let Some(at) = active.iter().position(|held| *held == n) else {
             return;
         };
@@ -439,9 +503,17 @@ impl EditAccounts {
         if to == at || to >= active.len() {
             return;
         }
+        // The display list as it stands: the order staged when one is, else
+        // the active rows in the order they came. It is written back whole,
+        // so an account the saved order does not name -- one added since --
+        // moves with the rest instead of being offered a move the order
+        // would discard. The first swap with no order still writes the
+        // index-ordered list, even if the rows are swapped straight back.
         let mut display: Vec<u32> = active.iter().map(|m| self.rows[*m].number).collect();
         display.swap(at, to);
         self.order = Some(display);
+        // The staged rows keep the display's arrangement; an archived row
+        // between the two stays where it is.
         self.rows.swap(n, active[to]);
     }
 
@@ -462,11 +534,10 @@ impl EditAccounts {
         document
     }
 
-
     /// The staged row `n` put away. It leaves the display order -- the
     /// order the save writes holds the accounts that are not archived --
     /// and nothing else staged moves with it. Archiving never deletes
-    /// anything: the row stands dimmed where it was, and Done writes the
+    /// anything: the archive section draws the row while Done writes the
     /// flag.
     pub fn archive(&mut self, n: usize) {
         let Some(row) = self.rows.get_mut(n) else {
@@ -863,40 +934,196 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_account_is_drawn_exactly_while_its_holding_is_not_known_empty_and_idle() {
+    fn an_archived_account_shows_only_a_confirmed_positive_balance() {
         use crate::view::ReservationState;
-        // The two states that hide an archived account: in sync at zero
-        // balance, and awaiting its first balance.
-        assert!(!archived_drawn(&AccountState::InSync { balance: 0 }));
-        assert!(!archived_drawn(&AccountState::AwaitingBalance {
-            position: Some(0)
+        // A balance the wallet knows and that is positive shows, however the
+        // spend on it stands: in sync, mid-spend, landed. A zero balance, an
+        // awaiting account, and a balance no read has confirmed -- diverged
+        // or never reconciled -- all hide.
+        assert!(archive_visible(&AccountState::InSync { balance: 1 }));
+        assert!(archive_visible(&AccountState::InSync { balance: u64::MAX }));
+        assert!(archive_visible(&AccountState::SpendOutstanding {
+            balance: 5,
+            spent_index: 1,
+            reservation: ReservationState::Live,
         }));
-        assert!(!archived_drawn(&AccountState::AwaitingBalance {
-            position: None
+        assert!(archive_visible(&AccountState::SpendLanded {
+            balance: 5,
+            spent_index: 1,
+            settled_index: 2,
         }));
-        // Every other state keeps the row drawn: something held, something in
-        // flight, something unexplained, something never reconciled.
-        assert!(archived_drawn(&AccountState::InSync { balance: 1 }));
-        assert!(archived_drawn(&AccountState::InSync { balance: u64::MAX }));
-        assert!(archived_drawn(&AccountState::SpendOutstanding {
+        assert!(!archive_visible(&AccountState::InSync { balance: 0 }));
+        assert!(!archive_visible(&AccountState::SpendOutstanding {
             balance: 0,
             spent_index: 1,
             reservation: ReservationState::Live,
         }));
-        assert!(archived_drawn(&AccountState::SpendLanded {
+        assert!(!archive_visible(&AccountState::SpendLanded {
             balance: 0,
             spent_index: 1,
             settled_index: 2,
         }));
-        assert!(archived_drawn(&AccountState::NotReconciled));
-        let diverged = crate::view::AccountState::Diverged {
+        assert!(!archive_visible(&AccountState::AwaitingBalance {
+            position: Some(0)
+        }));
+        assert!(!archive_visible(&AccountState::AwaitingBalance {
+            position: None
+        }));
+        assert!(!archive_visible(&AccountState::NotReconciled));
+        assert!(!archive_visible(&AccountState::Diverged {
             kind: crate::view::DivergenceKind::Unlocated,
             report: String::new(),
             advance_to: None,
             rollback_to: None,
             reverted_settle: false,
+        }));
+    }
+
+    #[test]
+    fn outside_edit_mode_the_archive_rows_are_the_confirmed_positive_ones_by_index() {
+        // The rows come in any order, with archived and active mixed.
+        let mut rows = vec![row(3), row(1), row(2), row(0)];
+        rows[0].archived = true; // #3: confirmed positive
+        rows[1].archived = true; // #1: confirmed empty
+        rows[1].state = AccountState::InSync { balance: 0 };
+        rows[2].archived = true; // #2: never reconciled
+        rows[2].state = AccountState::NotReconciled;
+        let held: Vec<u32> = archive_rows(&rows, None)
+            .iter()
+            .map(|row| row.number.expect("a numbered row"))
+            .collect();
+        assert_eq!(held, vec![3], "only the confirmed positive one shows");
+
+        // A second confirmed positive archived account sorts before it by its
+        // derivation index, never by the row order or the archive time. A
+        // spend outstanding on it does not hide it: the balance is known.
+        use crate::view::ReservationState;
+        rows[2].state = AccountState::SpendOutstanding {
+            balance: 7,
+            spent_index: 1,
+            reservation: ReservationState::Live,
         };
-        assert!(archived_drawn(&diverged));
+        let held: Vec<u32> = archive_rows(&rows, None)
+            .iter()
+            .map(|row| row.number.expect("a numbered row"))
+            .collect();
+        assert_eq!(held, vec![2, 3]);
+
+        // Nothing confirmed positive: nothing shows, so the section is not
+        // drawn at all.
+        rows[0].state = AccountState::InSync { balance: 0 };
+        rows[2].state = AccountState::NotReconciled;
+        assert!(archive_rows(&rows, None).is_empty());
+    }
+
+    #[test]
+    fn inside_edit_mode_the_archive_rows_are_every_staged_archive_by_index() {
+        let saved = Document::default();
+        let rows = [row(0), row(1), row(2)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        draft.archive(2); // #2
+        draft.archive(0); // #0
+        let held: Vec<u32> = archive_rows(&rows, Some(&draft))
+            .iter()
+            .map(|row| row.number.expect("a numbered row"))
+            .collect();
+        assert_eq!(held, vec![0, 2], "every staged archive, by index");
+        // The live states do not matter inside edit mode: even an empty
+        // account staged archived shows, so it can be put back.
+        draft.rows[2].archived = false; // #2 unarchived
+        let held: Vec<u32> = archive_rows(&rows, Some(&draft))
+            .iter()
+            .map(|row| row.number.expect("a numbered row"))
+            .collect();
+        assert_eq!(held, vec![0]);
+        draft.rows[0].archived = false;
+        assert!(archive_rows(&rows, Some(&draft)).is_empty());
+    }
+
+    #[test]
+    fn the_edit_list_shows_active_rows_in_the_staged_order_and_archived_rows_by_index() {
+        let mut saved = Document::default();
+        saved.order = vec![2, 0, 1];
+        let rows = [row(0), row(1), row(2)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        let active = |draft: &EditAccounts| {
+            draft
+                .active()
+                .iter()
+                .map(|(_, row)| row.number)
+                .collect::<Vec<u32>>()
+        };
+        assert_eq!(active(&draft), vec![2, 0, 1]);
+        assert!(draft.archived().is_empty());
+
+        // #1 archived leaves the list; the archive keeps it, with the row
+        // position its control addresses.
+        draft.archive(2);
+        assert_eq!(active(&draft), vec![2, 0]);
+        let archived: Vec<(usize, u32)> = draft
+            .archived()
+            .iter()
+            .map(|(n, row)| (*n, row.number))
+            .collect();
+        assert_eq!(archived, vec![(2, 1)]);
+
+        // Unarchived, it re-enters the list at the position the rule names.
+        draft.unarchive(2);
+        assert_eq!(active(&draft), vec![2, 1, 0]);
+        assert!(draft.archived().is_empty());
+
+        // Several archived sort by derivation index, not by row position.
+        draft.archive(2); // #1
+        draft.archive(0); // #2
+        let archived: Vec<u32> = draft.archived().iter().map(|(_, row)| row.number).collect();
+        assert_eq!(archived, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_swap_moves_an_active_row_past_a_staged_archive_without_moving_the_archive() {
+        let saved = Document::default();
+        let rows = [row(0), row(1), row(2)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        draft.archive(1); // #1 staged archived, still at row position 1
+        // The list is #0, #2. Down on #0 trades it with #2, past the archive.
+        draft.swap(0, true);
+        let active: Vec<u32> = draft.active().iter().map(|(_, row)| row.number).collect();
+        assert_eq!(active, vec![2, 0]);
+        assert_eq!(draft.order.as_deref(), Some(&[2, 0][..]));
+        assert!(draft.rows[1].archived, "the archive did not move");
+        assert_eq!(draft.rows[1].number, 1, "the archive holds its row");
+        // Up on #0, now the last, trades it back.
+        draft.swap(2, false);
+        let active: Vec<u32> = draft.active().iter().map(|(_, row)| row.number).collect();
+        assert_eq!(active, vec![0, 2]);
+        assert_eq!(draft.order.as_deref(), Some(&[0, 2][..]));
+    }
+
+    #[test]
+    fn a_swap_over_a_saved_order_skips_a_staged_archive() {
+        let saved = Document {
+            order: vec![2, 0],
+            ..Document::default()
+        };
+        let rows = [row(0), row(1), row(2), row(3)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        let active = |draft: &EditAccounts| {
+            draft
+                .active()
+                .iter()
+                .map(|(_, row)| row.number)
+                .collect::<Vec<u32>>()
+        };
+        // #1 is staged archived, so it leaves the display list; #3 is new.
+        draft.archive(2);
+        assert_eq!(active(&draft), vec![2, 0, 3]);
+
+        // #3 moves up past #0, and the order written leaves the archive out.
+        draft.swap(3, false);
+        assert_eq!(active(&draft), vec![2, 3, 0]);
+        assert_eq!(draft.done(&saved).order, vec![2, 3, 0]);
+        assert!(draft.rows[2].archived, "the archive stays staged archived");
+        assert_eq!(draft.rows[2].number, 1, "the archive holds its row");
     }
 
     #[test]
@@ -1037,8 +1264,8 @@ mod tests {
         draft.swap(2, false);
         // A custom order is staged: [0, 2, 1].
         draft.archive(1);
-        // The archived account -- #2 -- leaves the order; the rows keep it,
-        // dimmed.
+        // The archived account -- #2 -- leaves the order; the archive
+        // section keeps it.
         assert!(draft.rows[1].archived);
         assert_eq!(draft.rows.len(), 3, "archiving never deletes anything");
         let document = draft.done(&saved);

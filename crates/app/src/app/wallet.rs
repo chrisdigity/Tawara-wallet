@@ -1022,6 +1022,11 @@ const CANNOT_SPEND: &str = "This account cannot spend now. An account spends onc
                                 when the wallet opened spends again after Refresh. Choose another \
                                 account, or Refresh the wallet first.";
 
+/// Why an acting command on an archived account is refused: the account is
+/// out of every acting operation until it is unarchived.
+pub(crate) const ARCHIVED_ACCOUNT: &str =
+    "The account is archived. Unarchive it in Edit mode first.";
+
 /// The accounts a spend may be planned from now, in the wallet's order:
 /// those that can spend, less the accounts the person archived, as the
 /// pickers leave a shelved account out.
@@ -1971,6 +1976,27 @@ impl App {
         }
     }
 
+    /// Whether the open store holds `account` and the person has archived it.
+    fn account_archived(&self, account: AccountId) -> bool {
+        self.model.wallet.as_ref().is_some_and(|wallet| {
+            wallet
+                .accounts
+                .iter()
+                .any(|row| row.id == account && row.archived)
+        })
+    }
+
+    /// If the person has archived `account`, says so on the page and answers
+    /// `true`, for the caller to return on; otherwise answers `false` and
+    /// leaves the page as it stands.
+    fn refuse_archived(&mut self, account: AccountId) -> bool {
+        if self.account_archived(account) {
+            self.page_error(Some(ARCHIVED_ACCOUNT.to_owned()));
+            return true;
+        }
+        false
+    }
+
     /// The staged row `n` moved one place: up, unless it is the first, or
     /// down, unless it is the last. The draft's rules carry the move: the
     /// first swap stages a display order, and the staged order moves with
@@ -2208,6 +2234,9 @@ impl App {
                 }
             }
             WalletMsg::StakeFor(account) => {
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 self.leave_page();
                 if let Some(s) = self.stake_page() {
                     *s = StakePage {
@@ -2290,8 +2319,11 @@ impl App {
                 let plan = self
                     .stake_page()
                     .and_then(|s| s.review.as_ref())
-                    .map(|r| r.plan);
-                if let Some(plan) = plan {
+                    .map(|r| (r.plan, r.account));
+                if let Some((plan, account)) = plan {
+                    if self.refuse_archived(account) {
+                        return Task::none();
+                    }
                     self.page_error(None);
                     self.send(Command::ConfirmStake { plan }, Purpose::ConfirmStake);
                 }
@@ -2365,21 +2397,28 @@ impl App {
             }
             WalletMsg::Sign => {
                 // A desktop signs from its review, and a phone from its own
-                // signing page, which the review leads to.
+                // signing page, which the review leads to. A plan staged
+                // before its account was archived does not sign.
                 let phone = self.model.phone();
-                if let Some(WalletPage {
-                    page: Page::Send(SendPage { stage, .. }),
-                    ..
-                }) = self.wallet_page()
-                {
-                    let plan = match stage {
-                        SendStage::Review(plan) if !phone => plan.plan,
-                        SendStage::Sign(plan) if phone => plan.plan,
-                        _ => return Task::none(),
-                    };
-                    self.page_error(None);
-                    self.send(Command::ConfirmSend { plan }, Purpose::ConfirmSend);
+                let signed = self.wallet_page().and_then(|page| match &page.page {
+                    Page::Send(SendPage {
+                        stage: SendStage::Review(plan),
+                        ..
+                    }) if !phone => Some((plan.plan, plan.from)),
+                    Page::Send(SendPage {
+                        stage: SendStage::Sign(plan),
+                        ..
+                    }) if phone => Some((plan.plan, plan.from)),
+                    _ => None,
+                });
+                let Some((plan, from)) = signed else {
+                    return Task::none();
+                };
+                if self.refuse_archived(from) {
+                    return Task::none();
                 }
+                self.page_error(None);
+                self.send(Command::ConfirmSend { plan }, Purpose::ConfirmSend);
             }
             WalletMsg::Continue => {
                 let Some(WalletPage {
@@ -2475,10 +2514,18 @@ impl App {
                 self.model.dismiss_signed(&hex);
             }
             WalletMsg::Settle(account) => {
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 self.page_error(None);
                 self.send(Command::Settle { account }, Purpose::Settle(account));
             }
             WalletMsg::Check(account) => {
+                // A check can settle a landed spend and write, so it is an
+                // acting operation: an archived account is not checked here.
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 self.page_error(None);
                 self.send(
                     Command::Status {
@@ -2489,6 +2536,16 @@ impl App {
                 );
             }
             WalletMsg::Resign => {
+                let account = self.wallet_page().and_then(|page| match &page.page {
+                    Page::Resign(r) => Some(r.account),
+                    _ => None,
+                });
+                let Some(account) = account else {
+                    return Task::none();
+                };
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 let Some(WalletPage {
                     page: Page::Resign(r),
                     ..
@@ -2569,6 +2626,18 @@ impl App {
                 }
             }
             WalletMsg::Submit => {
+                let mode = self.wallet_page().and_then(|page| match &page.page {
+                    Page::Submit(s) => Some(s.mode),
+                    _ => None,
+                });
+                let Some(mode) = mode else {
+                    return Task::none();
+                };
+                if let SubmitMode::Resubmit(account) = mode
+                    && self.refuse_archived(account)
+                {
+                    return Task::none();
+                }
                 let Some(WalletPage {
                     page: Page::Submit(s),
                     ..
@@ -2840,6 +2909,9 @@ impl App {
                 self.send(Command::Review, Purpose::Review);
             }
             WalletMsg::Resync(account) => {
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 // The index is the one the live report names; the library
                 // moves the account only to exactly that one, and only
                 // forward.
@@ -2862,6 +2934,9 @@ impl App {
                 }
             }
             WalletMsg::Rollback(account) => {
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 let target = match self.reviewed(account).and_then(|a| remedy(&a.state)) {
                     Some(Remedy::Rollback(to)) => Some(to),
                     _ => None,
@@ -2886,6 +2961,11 @@ impl App {
                 }
             }
             WalletMsg::ConfirmRollback => {
+                if let Some((account, _)) = self.recovery().and_then(|r| r.rollback)
+                    && self.refuse_archived(account)
+                {
+                    return Task::none();
+                }
                 let asked = self.recovery().and_then(|r| r.rollback.take());
                 if let Some((account, rollback_to)) = asked {
                     self.page_error(None);
@@ -2899,6 +2979,9 @@ impl App {
                 }
             }
             WalletMsg::SearchFurther(account) => {
+                if self.refuse_archived(account) {
+                    return Task::none();
+                }
                 self.page_error(None);
                 self.send(
                     Command::Status {

@@ -118,46 +118,59 @@ fn account<'a>(
     let state = row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
         .spacing(sp::S6)
         .align_y(Alignment::Center);
-    let remedy_action: Option<Element<'a, Message>> = remedy(&a.state).map(|m| match m {
-        Remedy::Advance(to) => ui::button_with(
-            format!("Resync to key {}", ui::group(&to.to_string())),
-            theme::Button::Primary,
-            Size::Small,
-            Some(crate::icon::Icon::Refresh),
-            model
-                .busy
-                .is_none()
-                .then(|| WalletMsg::Resync(a.account).into()),
-        )
-        .into(),
-        Remedy::Rollback(to) => ui::button_with(
-            format!("Roll back to key {}", ui::group(&to.to_string())),
-            theme::Button::WarningOutline,
-            Size::Small,
-            None,
-            (model.busy.is_none() && r.rollback.is_none())
-                .then(|| WalletMsg::Rollback(a.account).into()),
-        )
-        .into(),
-        Remedy::SearchFurther => action(
-            model,
-            "Find live index",
-            theme::Button::Secondary,
-            Size::Small,
-            Some(crate::icon::Icon::Search),
-            WalletMsg::SearchFurther(a.account),
-        ),
-    });
-    let note: Option<Element<'a, Message>> = match (remedy(&a.state), r.rollback) {
-        (_, Some((asked, to))) if asked == a.account => Some(confirm_rollback(model, to)),
-        (Some(Remedy::SearchFurther), _) => Some(
-            ui::helper(format!(
-                "Searches keys 0 to {}, which can take a few minutes.",
-                ui::group(&SEARCH_FURTHER_TO.to_string())
-            ))
+    // An archived account is out of every acting operation, recovery
+    // included: its report stands, and no remedy is offered.
+    let archived = row_of(model, a.account).is_some_and(|row| row.archived);
+    let remedy_action: Option<Element<'a, Message>> = if archived {
+        None
+    } else {
+        remedy(&a.state).map(|m| match m {
+            Remedy::Advance(to) => ui::button_with(
+                format!("Resync to key {}", ui::group(&to.to_string())),
+                theme::Button::Primary,
+                Size::Small,
+                Some(crate::icon::Icon::Refresh),
+                model
+                    .busy
+                    .is_none()
+                    .then(|| WalletMsg::Resync(a.account).into()),
+            )
             .into(),
-        ),
-        _ => None,
+            Remedy::Rollback(to) => ui::button_with(
+                format!("Roll back to key {}", ui::group(&to.to_string())),
+                theme::Button::WarningOutline,
+                Size::Small,
+                None,
+                (model.busy.is_none() && r.rollback.is_none())
+                    .then(|| WalletMsg::Rollback(a.account).into()),
+            )
+            .into(),
+            Remedy::SearchFurther => action(
+                model,
+                "Find live index",
+                theme::Button::Secondary,
+                Size::Small,
+                Some(crate::icon::Icon::Search),
+                WalletMsg::SearchFurther(a.account),
+            ),
+        })
+    };
+    let note: Option<Element<'a, Message>> = if archived {
+        Some(
+            ui::helper("This account is archived. Unarchive it in Edit mode to recover it.").into(),
+        )
+    } else {
+        match (remedy(&a.state), r.rollback) {
+            (_, Some((asked, to))) if asked == a.account => Some(confirm_rollback(model, to)),
+            (Some(Remedy::SearchFurther), _) => Some(
+                ui::helper(format!(
+                    "Searches keys 0 to {}, which can take a few minutes.",
+                    ui::group(&SEARCH_FURTHER_TO.to_string())
+                ))
+                .into(),
+            ),
+            _ => None,
+        }
     };
     // On a phone the head is a column: the name, the state beneath it, then
     // the action.
@@ -318,6 +331,39 @@ mod tests {
         for (screen, model) in screens_to_draw {
             assert_eq!(fits(screens::view(&model), NARROWEST), Ok(()), "{screen}");
         }
+    }
+
+    #[test]
+    fn an_archived_accounts_report_offers_no_remedy() {
+        let reports = sample::review();
+        let account = reports[2].account;
+        let mut model = sample_model(Page::Recovery(RecoveryPage {
+            reports: Some(reports),
+            rollback: None,
+            result: None,
+        }));
+        if let Some(wallet) = &mut model.wallet
+            && let Some(row) = wallet.accounts.iter_mut().find(|row| row.id == account)
+        {
+            row.archived = true;
+        }
+        let drawn: Vec<String> = crate::harness::texts(screens::view(&model), (NARROWEST, 2400.0))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert!(
+            drawn
+                .iter()
+                .any(|line| line
+                    == "This account is archived. Unarchive it in Edit mode to recover it."),
+            "{drawn:?}"
+        );
+        assert!(
+            !drawn
+                .iter()
+                .any(|line| line.starts_with("Roll back to key")),
+            "an archived account offers a rollback: {drawn:?}"
+        );
     }
 
     #[test]

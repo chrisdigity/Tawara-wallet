@@ -13125,18 +13125,6 @@ mod tests {
         account.destination().expect("the sample account renders")
     }
 
-    /// Whether `app`'s row `n` stands dimmed: archived, and drawn only
-    /// because of what it holds or what is in flight.
-    fn stands_dimmed(app: &App, n: usize) -> bool {
-        app.model
-            .wallet
-            .as_ref()
-            .expect("the store is open")
-            .accounts
-            .get(n)
-            .is_some_and(crate::screens::dimmed)
-    }
-
     #[test]
     fn any_account_can_be_archived_whatever_it_holds_and_there_is_no_refusal() {
         let scratch = Scratch::new("edit-archive");
@@ -13156,10 +13144,9 @@ mod tests {
         for n in 0..staged {
             wallet(&mut app, WalletMsg::EditArchive(n));
         }
-        // Nothing is hidden in the list while it is staged: every staged
-        // account stands, each now saying Unarchive, and Done saves the lot
-        // once. The imported account is not staged, so it is not in the
-        // list the edit mode draws.
+        // Every staged account stands in the archive section while it is
+        // staged, whatever it holds, each with Unarchive as its control; the
+        // imported account carries no derivation index, so it is not staged.
         let accounts: Vec<AccountId> = wallet_page(&app)
             .edit
             .as_ref()
@@ -13174,7 +13161,7 @@ mod tests {
                 drawn
                     .iter()
                     .any(|line| line == &drawn_destination(*account)),
-                "{account:?} stands in the list: {drawn:?}"
+                "{account:?} stands in the archive section: {drawn:?}"
             );
         }
         assert_eq!(
@@ -13192,11 +13179,16 @@ mod tests {
             );
         }
         assert!(wallet_page(&app).edit.is_none());
-        // The rows carry the flags now: every archived row stands dimmed,
-        // for each holds something or has something in flight.
-        for n in 0..staged {
-            assert!(stands_dimmed(&app, n), "row {n} stands dimmed");
-        }
+        // Out of edit mode the section shows the accounts with known
+        // positive balances: the sample's outstanding one as much as the
+        // in-sync one, and the imported one was never archived.
+        let drawn = drawn_texts(&app);
+        assert!(drawn.iter().any(|line| line == "ARCHIVED"), "{drawn:?}");
+        assert!(drawn.contains(&drawn_destination(accounts[0])), "{drawn:?}");
+        assert!(
+            drawn.contains(&drawn_destination(accounts[1])),
+            "the outstanding account holds known funds: {drawn:?}"
+        );
     }
 
     /// The save answered: the document the open staging builds is applied,
@@ -13219,7 +13211,7 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_row_stands_only_while_the_store_does_not_know_it_holds_nothing() {
+    fn the_archive_section_appears_only_while_an_archived_account_holds_a_confirmed_balance() {
         let scratch = Scratch::new("archive-visible");
         let dir = scratch.0.join("store");
         let mut app = store_at(&dir);
@@ -13228,17 +13220,14 @@ mod tests {
         wallet(&mut app, WalletMsg::EditArchive(0));
         answer_save(&mut app);
 
-        // In sync at zero balance, and archived: hidden from normal
-        // operation.
+        // In sync at zero balance, and archived: neither the section nor the
+        // account is drawn.
         if let Some(w) = &mut app.model.wallet {
             w.accounts[0].state = AccountState::InSync { balance: 0 };
         }
         let drawn = drawn_texts(&app);
         assert!(!drawn.contains(&first_at), "{drawn:?}");
-        assert!(
-            !stands_dimmed(&app, 0),
-            "a hidden row is not standing dimmed"
-        );
+        assert!(!drawn.iter().any(|line| line == "ARCHIVED"), "{drawn:?}");
 
         // Awaiting its first balance, and archived: hidden likewise.
         if let Some(w) = &mut app.model.wallet {
@@ -13248,7 +13237,7 @@ mod tests {
 
         // Funds arrive, as the chain hands them in and the next background
         // check reports them: a real check's answer, through the reply seam
-        // every answer takes. The row resurfaces, dimmed.
+        // every answer takes. The section appears with the account in it.
         let _ = app.on_reply(
             Purpose::Balance,
             Reply::Status {
@@ -13262,12 +13251,26 @@ mod tests {
         );
         let drawn = drawn_texts(&app);
         assert!(drawn.contains(&first_at), "{drawn:?}");
-        assert!(stands_dimmed(&app, 0));
+        assert!(drawn.iter().any(|line| line == "ARCHIVED"), "{drawn:?}");
 
-        // Every other state keeps it drawn: no reconciliation yet, a
-        // divergence, a spend landed.
+        // A balance no read has confirmed hides it again: the section never
+        // states funds it cannot show.
+        if let Some(w) = &mut app.model.wallet {
+            w.accounts[0].state = AccountState::NotReconciled;
+        }
+        let drawn = drawn_texts(&app);
+        assert!(!drawn.contains(&first_at), "{drawn:?}");
+        assert!(!drawn.iter().any(|line| line == "ARCHIVED"), "{drawn:?}");
+
+        // A spend outstanding or landed on known funds does not hide them:
+        // the balance is the read's own, whatever stands on the account.
+        use tawara_wallet_core::view::ReservationState;
         for state in [
-            AccountState::NotReconciled,
+            AccountState::SpendOutstanding {
+                balance: 3,
+                spent_index: 1,
+                reservation: ReservationState::Live,
+            },
             AccountState::SpendLanded {
                 balance: 3,
                 spent_index: 1,
@@ -13278,7 +13281,8 @@ mod tests {
                 w.accounts[0].state = state.clone();
             }
             let drawn = drawn_texts(&app);
-            assert!(drawn.contains(&first_at), "{state:?} is drawn: {drawn:?}");
+            assert!(drawn.contains(&first_at), "{state:?} hidden: {drawn:?}");
+            assert!(drawn.iter().any(|line| line == "ARCHIVED"), "{state:?}");
         }
     }
 
@@ -13289,13 +13293,15 @@ mod tests {
         let mut app = store_at(&dir);
         let held = accounts_of(&app);
         let (first, second) = (held[0], held[1]);
-        // Named, archived, and moved below the second account. The account
-        // holds funds, so its row stands dimmed in the place it was moved
-        // to, drawn by its name.
+        // Named, moved below the second account, then archived. The account
+        // holds funds, so it stands in the archive section by its name, and
+        // it has left the active display order.
         wallet(&mut app, WalletMsg::EditOpen);
         wallet(&mut app, WalletMsg::EditName(0, "Savings".to_owned()));
-        wallet(&mut app, WalletMsg::EditArchive(0));
         wallet(&mut app, WalletMsg::EditDown(0));
+        // The swap moved #0 to row position 1; the staging addresses rows
+        // by their position now.
+        wallet(&mut app, WalletMsg::EditArchive(1));
         answer_save(&mut app);
         assert_eq!(
             app.model.personalization.order,
@@ -13306,10 +13312,11 @@ mod tests {
         assert_eq!(
             accounts_of(&app),
             vec![second, first, held[2]],
-            "the place it held"
+            "the place the order and the flag leave it"
         );
-        assert!(drawn_texts(&app).iter().any(|line| line == "Savings"));
-        assert!(stands_dimmed(&app, 1), "the row stands dimmed in its place");
+        let drawn = drawn_texts(&app);
+        assert!(drawn.iter().any(|line| line == "Savings"), "{drawn:?}");
+        assert!(drawn.iter().any(|line| line == "ARCHIVED"), "{drawn:?}");
 
         // Put back: the same name, and the index position the rule names --
         // its derivation index, capped at the list's end. It stages at the
@@ -13330,8 +13337,66 @@ mod tests {
         assert_eq!(app.model.personalization.name(0), Some("Savings"));
         assert_eq!(app.model.personalization.order, vec![0, 1]);
         assert_eq!(accounts_of(&app), vec![first, second, held[2]]);
-        assert!(drawn_texts(&app).iter().any(|line| line == "Savings"));
-        assert!(!stands_dimmed(&app, 1));
+        let drawn = drawn_texts(&app);
+        assert!(drawn.iter().any(|line| line == "Savings"), "{drawn:?}");
+        assert!(!drawn.iter().any(|line| line == "ARCHIVED"), "{drawn:?}");
+    }
+
+    #[test]
+    fn an_archived_account_refuses_every_acting_command() {
+        let scratch = Scratch::new("archive-acting");
+        let dir = scratch.0.join("store");
+        let mut saved = Document::default();
+        saved.set_archived(0, true);
+        let mut app = store_holding(&dir, saved);
+        let account = accounts_of(&app)[0];
+        let refused =
+            |app: &App| wallet_page(app).error.as_deref() == Some(super::wallet::ARCHIVED_ACCOUNT);
+        // Check now can settle a landed spend and write, so it is refused.
+        wallet(&mut app, WalletMsg::Check(account));
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        // Settle, Re-sign and a resubmitted saved copy are refused.
+        wallet(&mut app, WalletMsg::Settle(account));
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        wallet(&mut app, WalletMsg::Open(To::Resign(account)));
+        wallet(&mut app, WalletMsg::Resign);
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        wallet(&mut app, WalletMsg::Open(To::Resubmit(account)));
+        wallet(&mut app, WalletMsg::Submit);
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        // Staking from it is refused too.
+        wallet(&mut app, WalletMsg::Open(To::Stake(None)));
+        wallet(&mut app, WalletMsg::StakeFor(account));
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        // A plan staged before the account was archived does not sign.
+        let plan = tawara_wallet_core::sample::plan_view();
+        wallet(&mut app, WalletMsg::Open(To::Send(Some(account))));
+        if let Screen::Wallet(page) = &mut app.model.screen
+            && let Page::Send(send) = &mut page.page
+        {
+            send.stage = SendStage::Review(Box::new(plan));
+        }
+        wallet(&mut app, WalletMsg::Sign);
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        // Account recovery is refused: no resync, rollback or further search,
+        // and a rollback confirmation staged before the archive does not
+        // write.
+        for msg in [
+            WalletMsg::Resync(account),
+            WalletMsg::Rollback(account),
+            WalletMsg::SearchFurther(account),
+        ] {
+            wallet(&mut app, msg);
+            assert!(refused(&app), "{:?}", wallet_page(&app).error);
+        }
+        wallet(&mut app, WalletMsg::Open(To::Recovery));
+        if let Screen::Wallet(page) = &mut app.model.screen
+            && let Page::Recovery(recovery) = &mut page.page
+        {
+            recovery.rollback = Some((account, 1));
+        }
+        wallet(&mut app, WalletMsg::ConfirmRollback);
+        assert!(refused(&app), "{:?}", wallet_page(&app).error);
     }
 
     #[test]
