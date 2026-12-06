@@ -609,6 +609,10 @@ fn samples() -> Vec<(&'static str, (u32, u32), Model)> {
         ("s8-opening", FIRST_RUN, opening),
         ("s8-reconciling", FIRST_RUN, reconciling),
         ("w1-wallet", DASHBOARD, wallet()),
+        // The same table with the first destination's copy box focused, as
+        // Tab leaves it: the box shows while its destination is hovered or
+        // the box itself holds the focus.
+        ("w1-wallet-copy", DASHBOARD, wallet()),
         // A wallet just made, its one account not yet paid: "New Account",
         // and no notice to open.
         ("w1-wallet-new", DASHBOARD, new_wallet),
@@ -1058,11 +1062,14 @@ fn desktop() -> Vec<Image> {
     samples()
         .into_iter()
         .map(|(name, size, model)| Image {
+            // The copy posture gives the first account's copy box the focus,
+            // so the screenshot shows the affordance that a hover or Tab
+            // brings out.
+            focus: (name == "w1-wallet-copy").then(|| Id::from("account-copy-0")),
             name: name.to_owned(),
             size,
             model,
             to_end: false,
-            focus: None,
             scroll: None,
         })
         .collect()
@@ -1109,7 +1116,12 @@ fn phones(width: u32) -> Vec<Image> {
     // as an image of its own: its page 1 is "phone-w4-send-to".
     let mut out: Vec<Image> = samples()
         .into_iter()
-        .filter(|(name, _, _)| !name.starts_with("narrow-") && *name != "w4-send")
+        // The copy posture is the desktop table's: a phone's closed rows draw
+        // no destination to hover. Its open card carries the box in
+        // "phone-w1-wallet-account-open".
+        .filter(|(name, _, _)| {
+            !name.starts_with("narrow-") && *name != "w4-send" && *name != "w1-wallet-copy"
+        })
         .map(|(name, _, model)| Image {
             name: format!("phone-{name}"),
             size,
@@ -1142,7 +1154,9 @@ fn phones(width: u32) -> Vec<Image> {
         size,
         model: phone(open, 0.0),
         to_end: false,
-        focus: None,
+        // The card's destination copy box, so the phone's affordance shows
+        // as a keyboard user reaches it.
+        focus: Some(Id::from("account-copy-0")),
         scroll: Some(ACCOUNTS_SCROLL),
     });
     // The phone's Send pages 1, 2 and 4. The desktop's samples draw the form,

@@ -202,13 +202,16 @@ impl<'a, M: 'a> Driver<'a, M> {
     }
 
     /// The window as RGBA pixels, drawn the way the screenshot example draws
-    /// a screen.
+    /// a screen, with the pointer where the last event put it.
     pub(crate) fn draw(&mut self) -> Vec<u8> {
         let theme = theme::theme();
         let style = theme.base();
+        let cursor = self
+            .cursor
+            .map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
         let _ = self.ui.update(
             &[redraw(iced::time::Instant::now())],
-            mouse::Cursor::Unavailable,
+            cursor,
             &mut self.renderer,
             &mut clipboard::Null,
             &mut Vec::new(),
@@ -219,7 +222,7 @@ impl<'a, M: 'a> Driver<'a, M> {
             &renderer::Style {
                 text_color: style.text_color,
             },
-            mouse::Cursor::Unavailable,
+            cursor,
         );
         self.renderer.screenshot(
             Size::new(self.size.0, self.size.1),

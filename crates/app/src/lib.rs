@@ -21,12 +21,15 @@
 //!   provides, and what a scanned text must be before a destination row
 //!   takes it.
 //! - [`tap`]: a row or card that acts on release, so touch scrolling works.
+//! - [`copy_field`]: a destination whose copy box shows on hover or keyboard
+//!   focus.
 //! - [`overflow`]: the check that nothing a phone screen draws passes the
 //!   edge of its window.
 //! - [`theme`], [`fonts`], [`icon`], [`ui`]: the design tokens, the bundled
 //!   faces, the line icons and the pieces the screens are built from.
 
 pub mod app;
+pub mod copy_field;
 pub mod folder;
 pub mod fonts;
 pub mod history;

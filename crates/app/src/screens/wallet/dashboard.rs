@@ -15,16 +15,17 @@ use tawara_wallet_core::preferences::AmountUnit;
 use tawara_wallet_core::view::{AccountRow, AccountState, Total, WalletView};
 
 use super::{
-    NOTHING_RECEIVED, NOTHING_YET, action, balance_text, destination, destination_with_copy,
-    dimmed, frame, name, pair, pickable, report, status,
+    NOTHING_RECEIVED, NOTHING_YET, action, balance_text, destination, dimmed, frame, name, pair,
+    pickable, report, status,
 };
 use crate::app::{Message, Model, ReportKey, To, WalletMsg, WalletPage, minutes};
-use tawara_wallet_core::personalization::{EditAccount, EditAccounts};
+use crate::copy_field::CopyField;
 use crate::history;
-use crate::icon::Icon;
+use crate::icon::{self, Icon};
 use crate::tap::tap;
 use crate::theme::{self, color, radius, space as sp};
 use crate::ui::{self, Size, t, ty};
+use tawara_wallet_core::personalization::{EditAccount, EditAccounts};
 
 pub fn view<'a>(model: &'a Model, page: &'a WalletPage) -> Element<'a, Message> {
     let subtitle = format!(
@@ -128,7 +129,7 @@ fn balance<'a>(model: &'a Model, wallet: &'a WalletView) -> Element<'a, Message>
         ),
         Total::NothingReceived => ("Total balance", None, Some(NOTHING_YET.to_owned())),
     };
-    let mut card = column![ui::section_label(label)].spacing(sp::S12);
+    let mut card = column![ui::section_label_large(label)].spacing(sp::S12);
     if let Some(nano) = figure {
         let shown = ui::amount(nano, unit);
         let (whole, frac) = match unit {
@@ -168,41 +169,19 @@ fn balance<'a>(model: &'a Model, wallet: &'a WalletView) -> Element<'a, Message>
     if let Some(note) = note {
         card = card.push(t(note, ty::BODY_SMALL, color::TEXT_SECONDARY));
     }
-    let mut chips = row![ui::pill(
-        if count == 1 {
-            "1 account".to_owned()
-        } else {
-            format!("{count} accounts")
-        },
-        ty::CHIP,
-        color::BG_RAISED,
-        color::TEXT_SECONDARY,
-        30.0,
-    )]
-    .spacing(sp::S8);
-    let settling = wallet
-        .accounts
-        .iter()
-        .filter(|a| {
-            matches!(
-                a.state,
-                AccountState::SpendOutstanding { .. } | AccountState::SpendLanded { .. }
-            )
-        })
-        .count();
-    if settling > 0 {
-        chips = chips.push(ui::pill(
-            if settling == 1 {
-                "1 spend settling".to_owned()
-            } else {
-                format!("{settling} spends settling")
-            },
-            ty::CHIP,
-            color::WARNING_SOFT,
-            color::WARNING,
-            30.0,
-        ));
-    }
+    // The two counts are the hero's own: every active account and every
+    // archived one, whatever the archive section shows. A phone wraps them
+    // under each other when the card is too narrow for both.
+    let active = wallet.accounts.iter().filter(|a| !a.archived).count();
+    let archived = wallet.accounts.iter().filter(|a| a.archived).count();
+    card = card.push(
+        row![
+            count_tile("Accounts", active),
+            count_tile("Archived", archived),
+        ]
+        .spacing(sp::S12)
+        .wrap(),
+    );
     // On a phone the hero is padded 20 rather than 28 by 32, so that its
     // figures keep the room a 360-pixel window leaves them.
     let padding = if model.compact() {
@@ -210,11 +189,27 @@ fn balance<'a>(model: &'a Model, wallet: &'a WalletView) -> Element<'a, Message>
     } else {
         Padding::from([sp::S28, sp::S32])
     };
-    container(card.push(chips))
+    container(card)
         .padding(padding)
         .width(Length::Fill)
         .style(theme::hero_card)
         .into()
+}
+
+/// One of the hero's stat tiles: its label above its figure, as the
+/// prototype's `.tile` draws them.
+fn count_tile<'a>(label: &'static str, count: usize) -> Element<'a, Message> {
+    container(
+        column![
+            t(label, ty::NOTE, color::TEXT_MUTED),
+            t(count.to_string(), ty::STAT_VALUE, color::TEXT_PRIMARY),
+        ]
+        .spacing(sp::S2),
+    )
+    .padding(Padding::from([sp::S12, sp::S16]))
+    .width(Length::Fixed(150.0))
+    .style(theme::stat_tile_on_card)
+    .into()
 }
 
 /// The balance's figure, `whole`, at `size`. Its glyphs are placed by their
@@ -349,8 +344,8 @@ fn done_id() -> Id {
     Id::from("accounts-done")
 }
 
-/// The accounts table, with each account's action: copying a reconciled
-/// one's destination, or opening the page of one that needs a look.
+/// The accounts table, with each account's action: an active one's
+/// destination carries its copy box, and one that needs a look has "Review".
 /// "Review" opens the account's page and never moves a key index.
 ///
 /// Its columns share the card's width in proportion, so it fits from 1440 px
@@ -413,21 +408,15 @@ fn accounts<'a>(
         let (word, ink) = status(account);
         let balance = balance_text(model, account, "—", false);
         let open = WalletMsg::Open(To::Account(account.id));
-        // An account that offers Copy has it straight after its destination,
-        // and the action column holds Review alone.
-        let copies = offers_copy(account);
-        let act: Element<'a, Message> = if copies {
-            space().into()
-        } else {
+        // An active account's destination carries its copy box, and the
+        // action column holds Review for the states that need a look. The
+        // two stand together: neither takes the other's place.
+        let act: Element<'a, Message> = if offers_review(account) {
             review(model, ink, open.clone())
-        };
-        let address: Element<'a, Message> = if copies {
-            destination_with_copy(page, shown, ty::MONO, color::TEXT_SECONDARY, action_id(n))
         } else {
-            t(shown, ty::MONO, color::TEXT_SECONDARY)
-                .wrapping(Wrapping::WordOrGlyph)
-                .into()
+            space().into()
         };
+        let address = destination_field(page, shown, ty::MONO, color::TEXT_SECONDARY, copy_id(n));
         let line = row![
             iced::widget::button(t(
                 name(model, account.id),
@@ -560,7 +549,7 @@ fn phone_accounts<'a>(
 }
 
 /// What an open account's card holds beyond its head: the full destination
-/// with Copy straight after it, the state, and "Send from it" (only for an
+/// with its copy box, the state, and "Send from it" (only for an
 /// account that can spend, as the account page offers it), "Receive" and
 /// "Open account". Settle, Re-sign, Submit and account recovery stay on the
 /// account page.
@@ -614,15 +603,10 @@ fn account_card<'a>(
             ))
             .id(card_id(n, "open")),
         );
+    let address = destination_field(page, shown, ty::MONO_WORD, color::TEXT_PRIMARY, copy_id(n));
     column![
-        ui::section_label("Destination"),
-        destination_with_copy(
-            page,
-            shown,
-            ty::MONO_WORD,
-            color::TEXT_PRIMARY,
-            card_id(n, "copy")
-        ),
+        ui::section_label_large("Destination"),
+        address,
         ui::divider(),
         row![
             t("State", ty::BODY_SMALL, color::TEXT_SECONDARY).width(Length::Fill),
@@ -639,10 +623,10 @@ fn account_card<'a>(
 
 /// The accounts on a compact window that is not a phone: one item per account,
 /// separated by dividers. An item's name and state are on its first line, its
-/// destination and its Copy under them, and its balance and Review on the last.
-/// An item opens its account when the wallet is idle and it is tapped. It acts
-/// on release, so a drag that starts on it scrolls the page, and the item's
-/// own Copy or Review button takes its own click.
+/// destination and its copy box under them, and its balance and Review on the
+/// last. An item opens its account when the wallet is idle and it is tapped.
+/// It acts on release, so a drag that starts on it scrolls the page, and the
+/// item's own copy box or Review button takes its own click.
 fn stacked<'a>(
     model: &'a Model,
     page: &'a WalletPage,
@@ -655,29 +639,21 @@ fn stacked<'a>(
         let shown = destination(account.id);
         let (word, ink) = status(account);
         let balance = balance_text(model, account, "—", false);
-        // As on the desktop's table, Copy stands straight after the
-        // destination, and the last line holds Review alone.
-        let copies = offers_copy(account);
-        let address: Element<'a, Message> = if copies {
-            destination_with_copy(
-                page,
-                shown,
-                ty::MONO_SMALL,
-                color::TEXT_SECONDARY,
-                action_id(n),
-            )
-        } else {
-            t(shown, ty::MONO_SMALL, color::TEXT_SECONDARY)
-                .wrapping(Wrapping::WordOrGlyph)
-                .width(Length::Fill)
-                .into()
-        };
-        let act: Element<'a, Message> = if copies {
-            space().into()
-        } else {
+        // As on the desktop's table, the destination carries its copy box
+        // and the last line holds Review for a state that needs one.
+        let address = destination_field(
+            page,
+            shown,
+            ty::MONO_SMALL,
+            color::TEXT_SECONDARY,
+            copy_id(n),
+        );
+        let act: Element<'a, Message> = if offers_review(account) {
             container(review(model, ink, WalletMsg::Open(To::Account(account.id))))
                 .id(action_id(n))
                 .into()
+        } else {
+            space().into()
         };
         let item = tap(container(
             column![
@@ -1106,14 +1082,40 @@ fn move_button<'a>(glyph: Icon, enabled: bool, on_press: WalletMsg) -> Element<'
     .into()
 }
 
-/// Whether the dashboard offers to copy an account's destination: a
-/// reconciled one's, and an awaiting one's, whose address is how the
-/// account gets funded. Any other has Review.
-fn offers_copy(account: &AccountRow) -> bool {
-    matches!(
+/// Whether an account's row offers Review: the states that need a look, as
+/// the prototype draws it. A reconciled or awaiting account needs none, and
+/// its destination's copy stands alone in the row.
+fn offers_review(account: &AccountRow) -> bool {
+    !matches!(
         account.state,
         AccountState::AwaitingBalance { .. } | AccountState::InSync { .. }
     )
+}
+
+/// A destination `shown` with its copy box at its top-right: the address in
+/// `face`, and a small copy glyph that shows when the destination is hovered
+/// or the box is keyboard-focused. The box copies `shown`, and turns to a
+/// check once the page has copied it.
+fn destination_field<'a>(
+    page: &'a WalletPage,
+    shown: String,
+    face: ui::Type,
+    ink: iced::Color,
+    id: Id,
+) -> Element<'a, Message> {
+    let copied = page.copied.as_deref() == Some(shown.as_str());
+    let (glyph, tint) = if copied {
+        (Icon::Check, color::ACCENT)
+    } else {
+        (Icon::Copy, color::TEXT_SECONDARY)
+    };
+    CopyField::new(
+        id,
+        t(shown.clone(), face, ink).wrapping(Wrapping::WordOrGlyph),
+        icon::icon(glyph, 13.0, 2.0, tint),
+    )
+    .on_copy(WalletMsg::Copy(shown).into())
+    .into()
 }
 
 /// An account's Review, which opens its page: tonal amber when its state is
@@ -1143,8 +1145,14 @@ fn action_id(n: usize) -> Id {
     Id::from(format!("account-action-{n}"))
 }
 
-/// The id of the `part` of account `n`'s card on a phone: `copy`, `send`,
-/// `receive` or `open`. It draws nothing either.
+/// The id of account `n`'s copy box. It draws nothing; the tests find the box
+/// by it, and it is the box's place in Tab's order.
+fn copy_id(n: usize) -> Id {
+    Id::from(format!("account-copy-{n}"))
+}
+
+/// The id of the `part` of account `n`'s card on a phone: `send`, `receive`
+/// or `open`. It draws nothing either.
 fn card_id(n: usize, part: &str) -> Id {
     Id::from(format!("account-{part}-{n}"))
 }
@@ -1559,6 +1567,17 @@ mod tests {
                     self.found = Some(bounds);
                 }
             }
+
+            fn focusable(
+                &mut self,
+                id: Option<&Id>,
+                bounds: Rectangle,
+                _: &mut dyn iced::advanced::widget::operation::Focusable,
+            ) {
+                if id == Some(self.id) {
+                    self.found = Some(bounds);
+                }
+            }
         }
         let mut renderer = crate::harness::renderer();
         let bounds = iced::Size::new(size.0 as f32, size.1 as f32);
@@ -1910,9 +1929,9 @@ mod tests {
 
     #[test]
     fn an_open_card_holds_the_destination_the_state_and_its_actions() {
-        // The card holds the full destination with Copy, the state, and the
-        // actions; the next key and the account's origin are on the account
-        // page only.
+        // The card holds the full destination with its copy box, the state,
+        // and the actions; the next key and the account's origin are on the
+        // account page only.
         let model = open_row(phone(), 0);
         let id = account_id(&model, 0);
         let line = drawn(&model, PHONE);
@@ -1927,13 +1946,16 @@ mod tests {
         for label in [
             "State",
             "Address confirmed",
-            "Copy",
             "Send from it",
             "Receive",
             "Open account",
         ] {
             assert!(line.iter().any(|l| l == label), "{label} is not drawn");
         }
+        assert!(
+            bounds_of(crate::screens::view(&model), TALL, &copy_id(0)).is_some(),
+            "the card's destination carries its copy box"
+        );
     }
 
     #[test]
@@ -1987,7 +2009,7 @@ mod tests {
     fn the_copy_in_an_open_card_copies_the_destination_and_opens_nothing() {
         let model = open_row(phone(), 0);
         let id = account_id(&model, 0);
-        let messages = press_on(&model, &card_id(0, "copy"));
+        let messages = press_on(&model, &copy_id(0));
         assert!(
             matches!(
                 messages.as_slice(),
@@ -2081,13 +2103,12 @@ mod tests {
     }
 
     #[test]
-    fn copy_stands_straight_after_the_destination_at_every_width() {
+    fn the_copy_box_hugs_the_destination_at_every_width() {
         // On the desktop's table at its widest and narrowest, on a narrow
         // window that is not a phone, and in a phone's open card, the first
-        // account's Copy starts within the row's gap of 8 (and, where the
-        // destination breaks, one glyph more) of the destination's right edge,
-        // level with it. The dashboard draws no account's origin under its
-        // name.
+        // account's copy box follows the destination within the row's gap of
+        // 8, level with its first line, and inside the window. The dashboard
+        // draws no account's origin under its name.
         for (model, size) in [
             (window(4000.0), (4000, 1600)),
             (window(1440.0), (1440, 1600)),
@@ -2108,31 +2129,32 @@ mod tests {
                 .find(|(text, _)| *text == shown)
                 .map(|(_, at)| *at)
                 .expect("the destination is drawn");
-            let id = if model.phone() {
-                card_id(0, "copy")
-            } else {
-                action_id(0)
-            };
-            let button = bounds_of(crate::screens::view(&model), size, &id)
-                .expect("the first account's Copy is drawn");
-            let gap = button.x - (text.x + text.width);
+            let box_ = bounds_of(crate::screens::view(&model), size, &copy_id(0))
+                .expect("the first account's copy box is drawn");
+            let gap = box_.x - (text.x + text.width);
             assert!(
                 (0.0..=sp::S8 + 16.0).contains(&gap),
-                "Copy is {gap} from the destination at {size:?}: {text:?}, {button:?}"
+                "the box is {gap} from the destination at {size:?}: {text:?}, {box_:?}"
             );
             assert!(
-                button.y < text.y + text.height && text.y < button.y + button.height,
-                "Copy is not level with the destination at {size:?}: {text:?}, {button:?}"
+                box_.y < text.y + text.height && text.y < box_.y + box_.height,
+                "the box is not level with the destination at {size:?}: {text:?}, {box_:?}"
+            );
+            assert!(
+                box_.x + box_.width <= size.0 as f32,
+                "the box passes the window at {size:?}: {box_:?}"
             );
         }
     }
 
     #[test]
     fn on_a_narrow_window_that_is_not_a_phone_the_copy_on_a_row_copies_and_opens_nothing() {
+        // The copy box takes its own press; a tap on the row elsewhere still
+        // opens the account.
         let model = window(NARROWEST);
         let id = account_id(&model, 0);
-        let at = bounds_of(crate::screens::view(&model), TALL, &action_id(0))
-            .expect("on a narrow window the first account's action is drawn");
+        let at = bounds_of(crate::screens::view(&model), TALL, &copy_id(0))
+            .expect("on a narrow window the first account's copy box is drawn");
         let messages = press_at(&model, TALL, at);
         assert!(
             matches!(
@@ -2140,6 +2162,21 @@ mod tests {
                 [Message::Wallet(WalletMsg::Copy(text))] if *text == destination(id)
             ),
             "{messages:?}"
+        );
+
+        let row = row_at(&model, 0);
+        let elsewhere = Rectangle {
+            x: row.x + 4.0,
+            y: row.y + 4.0,
+            ..row
+        };
+        let messages = press_at(&model, TALL, elsewhere);
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::Wallet(WalletMsg::Open(To::Account(opened)))] if *opened == id
+            ),
+            "a tap on the row elsewhere opens it: {messages:?}"
         );
     }
 
@@ -2671,10 +2708,13 @@ mod tests {
             .find(|(text, _)| text == "#")
             .map(|(_, at)| *at)
             .expect("the head is drawn");
+        // Below the head: the hero's own "0", the Archived count, stands above
+        // the table.
         let index = found
             .iter()
             .filter(|(text, _)| text == "0" || text == "1" || text == "—")
             .map(|(_, at)| *at)
+            .filter(|at| at.y >= head.y + head.height)
             .min_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
             .expect("an index is drawn");
         assert!(
@@ -2814,8 +2854,10 @@ mod tests {
                 !lines.iter().any(|line| *line == destination(id)),
                 "{lines:?}"
             );
-            // The wallet's total keeps counting it: the chip says three.
-            assert!(lines.iter().any(|line| line == "3 accounts"), "{lines:?}");
+            // The hero's tiles keep counting it: two active and one archived,
+            // though the row itself is drawn nowhere.
+            assert_eq!(tile_figure(&model, size, "Accounts"), "2");
+            assert_eq!(tile_figure(&model, size, "Archived"), "1");
         }
     }
 
@@ -2907,5 +2949,254 @@ mod tests {
         assert!(!shows(&model, PHONE, "Send from it"));
         assert!(shows(&model, PHONE, "Receive"));
         assert!(shows(&model, PHONE, "Open account"));
+    }
+
+    /// Where the text `said` is drawn on the dashboard of `model` in `size`.
+    fn text_at(model: &Model, size: (f32, f32), said: &str) -> Rectangle {
+        texts(crate::screens::view(model), size)
+            .into_iter()
+            .find(|(text, _)| text == said)
+            .map(|(_, at)| at)
+            .unwrap_or_else(|| panic!("{said} is not drawn"))
+    }
+
+    /// The figure of the hero's stat tile whose label is `label`: the text
+    /// drawn under the label at its left edge.
+    fn tile_figure(model: &Model, size: (f32, f32), label: &str) -> String {
+        let found = texts(crate::screens::view(model), size);
+        let at = found
+            .iter()
+            .find(|(text, _)| text == label)
+            .map(|(_, at)| *at)
+            .unwrap_or_else(|| panic!("the {label} tile is not drawn"));
+        found
+            .iter()
+            .filter(|(_, bounds)| {
+                bounds.y >= at.y + at.height - 0.5
+                    && bounds.x >= at.x - 0.5
+                    && bounds.x < at.x + 8.0
+            })
+            .min_by(|a, b| a.1.y.total_cmp(&b.1.y))
+            .map(|(text, _)| text.clone())
+            .unwrap_or_else(|| panic!("the {label} tile draws no figure"))
+    }
+
+    #[test]
+    fn the_hero_counts_active_and_archived_accounts_in_tiles() {
+        // The counts are the keystore's facts, in the hero's stat tiles: every
+        // active account and every archived one. The old chip line, the
+        // settling chip included, is gone.
+        let model = window(1440.0);
+        let size = (1440.0, 1200.0);
+        assert_eq!(tile_figure(&model, size, "Accounts"), "3");
+        assert_eq!(tile_figure(&model, size, "Archived"), "0");
+        for gone in [
+            "3 accounts",
+            "1 account",
+            "spends settling",
+            "1 spend settling",
+        ] {
+            assert!(!shows(&model, size, gone), "{gone} is drawn");
+        }
+
+        let mut set_aside = window(1440.0);
+        if let Some(w) = &mut set_aside.wallet {
+            w.accounts[0].archived = true;
+        }
+        assert_eq!(tile_figure(&set_aside, size, "Accounts"), "2");
+        assert_eq!(tile_figure(&set_aside, size, "Archived"), "1");
+
+        // A phone's hero carries the same two tiles.
+        let on_phone = phone();
+        assert_eq!(tile_figure(&on_phone, PHONE, "Accounts"), "3");
+        assert_eq!(tile_figure(&on_phone, PHONE, "Archived"), "0");
+    }
+
+    #[test]
+    fn the_accounts_header_is_the_standard_size_and_the_hero_header_the_large_one() {
+        // The prototype's `.seclab.std` and `.seclab`: 12 and 18 in
+        // Montserrat's 1.219 line. No section header carries a number.
+        // The sample's diverged account leaves the total partial; with every
+        // balance known the hero reads "Total balance".
+        let mut model = window(1440.0);
+        if let Some(w) = &mut model.wallet {
+            w.accounts[2].state = AccountState::InSync { balance: 0 };
+        }
+        let size = (1440.0, 1200.0);
+        let accounts = text_at(&model, size, "ACCOUNTS").height;
+        let hero = text_at(&model, size, "TOTAL BALANCE").height;
+        assert!(
+            (accounts - 12.0 * 1.219).abs() < 0.5,
+            "the accounts header is {accounts} high"
+        );
+        assert!(
+            (hero - 18.0 * 1.219).abs() < 0.5,
+            "the hero header is {hero} high"
+        );
+        assert!(!shows(&model, size, "ACCOUNTS 3"));
+    }
+
+    #[test]
+    fn the_phone_cards_headers_keep_the_large_size() {
+        let model = open_row(phone(), 0);
+        let destination = text_at(&model, PHONE, "DESTINATION").height;
+        assert!(
+            (destination - 18.0 * 1.219).abs() < 0.5,
+            "the card's Destination header is {destination} high"
+        );
+    }
+
+    /// A key press as the keyboard sends it, with no modifiers.
+    fn key_press(named: iced::keyboard::key::Named) -> iced::Event {
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(named),
+            modified_key: iced::keyboard::Key::Named(named),
+            physical_key: iced::keyboard::key::Physical::Unidentified(
+                iced::keyboard::key::NativeCode::Unidentified,
+            ),
+            location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    /// The RGBA pixel at `(x, y)` of the window `driver` draws.
+    fn drawn_pixel(driver: &mut Driver<'_, Message>, size: (u32, u32), x: f32, y: f32) -> [u8; 3] {
+        let shot = driver.draw();
+        let stride = size.0 as usize * 4;
+        let (x, y) = (
+            (x.max(0.0) as usize).min(size.0 as usize - 1),
+            (y.max(0.0) as usize).min(size.1 as usize - 1),
+        );
+        let at = y * stride + x * 4;
+        [shot[at], shot[at + 1], shot[at + 2]]
+    }
+
+    #[test]
+    fn a_destinations_copy_box_is_invisible_until_the_destination_is_hovered() {
+        let model = window(1440.0);
+        let size = (1440u32, 1200u32);
+        let box_ = bounds_of(crate::screens::view(&model), size, &copy_id(0))
+            .expect("the first account's copy box is laid out");
+        let (x, y) = (box_.x + box_.width / 2.0, box_.y + box_.height / 2.0);
+
+        let mut driver = Driver::new(crate::screens::view(&model), size);
+        let hidden = drawn_pixel(&mut driver, size, x, y);
+        assert_eq!(
+            hidden,
+            [0x17, 0x21, 0x24],
+            "the box is the card's surface until it is shown"
+        );
+
+        let address = text_at(
+            &model,
+            (size.0 as f32, size.1 as f32),
+            &destination(account_id(&model, 0)),
+        );
+        let mut driver = Driver::new(crate::screens::view(&model), size);
+        let (_, _, _) = driver.send(&[mouse_move(
+            address.x + 4.0,
+            address.y + address.height / 2.0,
+        )]);
+        let shown = drawn_pixel(&mut driver, size, x, y);
+        assert_ne!(
+            shown, hidden,
+            "hovering the destination leaves the copy box hidden"
+        );
+    }
+
+    #[test]
+    fn every_active_account_offers_a_copy_and_no_archived_one_does() {
+        let model = window(1440.0);
+        let size = (1440u32, 1200u32);
+        let mut driver = Driver::new(crate::screens::view(&model), size);
+        assert_eq!(driver.focusable(), (3, None), "one box per active account");
+
+        // The sample's first account is in sync with a balance, so archiving
+        // it leaves its row drawn, veiled, in its place: the destination
+        // stands, and the box does not.
+        let mut set_aside = window(1440.0);
+        if let Some(w) = &mut set_aside.wallet {
+            w.accounts[0].archived = true;
+        }
+        let mut driver = Driver::new(crate::screens::view(&set_aside), size);
+        assert_eq!(
+            driver.focusable(),
+            (2, None),
+            "the archived row offers no copy"
+        );
+        assert!(shows(
+            &set_aside,
+            (1440.0, 1200.0),
+            &destination(account_id(&set_aside, 0))
+        ));
+        assert!(bounds_of(crate::screens::view(&set_aside), size, &copy_id(0)).is_none());
+        assert!(bounds_of(crate::screens::view(&set_aside), size, &copy_id(1)).is_some());
+
+        // A phone's open card offers it too, and an archived one does not.
+        let open = open_row(phone(), 0);
+        let mut driver = Driver::new(crate::screens::view(&open), TALL);
+        assert_eq!(driver.focusable().0, 1);
+        let mut archived = open_row(phone(), 0);
+        if let Some(w) = &mut archived.wallet {
+            w.accounts[0].archived = true;
+        }
+        let mut driver = Driver::new(crate::screens::view(&archived), TALL);
+        assert_eq!(driver.focusable().0, 0);
+
+        // The stacked layout of a narrow window that is not a phone.
+        let narrow = window(NARROWEST);
+        let mut driver = Driver::new(crate::screens::view(&narrow), TALL);
+        assert_eq!(driver.focusable().0, 3);
+    }
+
+    #[test]
+    fn the_copy_is_reached_and_operated_from_the_keyboard() {
+        let model = window(1440.0);
+        let size = (1440u32, 1200u32);
+        let mut driver = Driver::new(crate::screens::view(&model), size);
+        driver.focus_next();
+        assert_eq!(
+            driver.focusable(),
+            (3, Some(0)),
+            "Tab reaches the first account's destination"
+        );
+        let (messages, _, _) = driver.send(&[key_press(iced::keyboard::key::Named::Enter)]);
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::Wallet(WalletMsg::Copy(text))]
+                    if *text == destination(account_id(&model, 0))
+            ),
+            "{messages:?}"
+        );
+        let (messages, _, _) = driver.send(&[key_press(iced::keyboard::key::Named::Space)]);
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::Wallet(WalletMsg::Copy(text))]
+                    if *text == destination(account_id(&model, 0))
+            ),
+            "Space copies too: {messages:?}"
+        );
+        driver.focus_next();
+        assert_eq!(driver.focusable().1, Some(1), "Tab reaches the next box");
+    }
+
+    #[test]
+    fn the_copy_coexists_with_review() {
+        // The sample's outstanding account needs Review, and its destination
+        // still carries the copy box: the action column no longer displaces
+        // it.
+        let model = window(1440.0);
+        let size = (1440u32, 1200u32);
+        let review = text_at(&model, (size.0 as f32, size.1 as f32), "Review");
+        let box_ = bounds_of(crate::screens::view(&model), size, &copy_id(1))
+            .expect("the outstanding account's copy box is drawn");
+        assert!(
+            box_.y < review.y + review.height && review.y < box_.y + box_.height,
+            "the box and Review are not on the same row: {box_:?}, {review:?}"
+        );
     }
 }

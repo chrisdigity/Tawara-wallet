@@ -47,7 +47,7 @@ pub fn view<'a>(
         body.push(
             ui::card_for(
                 compact,
-                column![ui::section_label("What the chain holds"), list].spacing(sp::S8),
+                column![ui::section_label_large("What the chain holds"), list].spacing(sp::S8),
             )
             .into(),
         );
@@ -90,7 +90,7 @@ fn preview<'a>(model: &'a Model, idle: bool, compact: bool) -> Element<'a, Messa
         },
     );
     let mut card = column![
-        ui::section_label("Add the next account"),
+        ui::section_label_large("Add the next account"),
         t(intro, ty::BODY_SMALL, color::TEXT_SECONDARY),
     ]
     .spacing(sp::S16);
@@ -198,7 +198,7 @@ fn discovery<'a>(a: &'a AddAccountPage, idle: bool, compact: bool) -> Element<'a
     ui::card_for(
         compact,
         column![
-            ui::section_label("Recovery tooling"),
+            ui::section_label_large("Recovery tooling"),
             t(
                 "Account discovery restores accounts from this keystore's recovery phrase: every \
                  account the phrase derives has a place on the chain once it is paid. Discover \
@@ -414,6 +414,26 @@ mod tests {
         });
         model.wallet = Some(sample::wallet_view());
         model
+    }
+
+    #[test]
+    fn the_card_headers_keep_the_large_size() {
+        // The prototype's `.seclab`, 18 in Montserrat's 1.219 line, as the
+        // hero's header keeps it; the accounts table alone is smaller.
+        let model = phone(AddAccountPage::default());
+        let found = crate::harness::texts(crate::screens::view(&model), (NARROWEST, 2400.0));
+        for said in ["ADD THE NEXT ACCOUNT", "RECOVERY TOOLING"] {
+            let at = found
+                .iter()
+                .find(|(text, _)| text == said)
+                .map(|(_, at)| *at)
+                .unwrap_or_else(|| panic!("{said} is not drawn"));
+            assert!(
+                (at.height - 18.0 * 1.219).abs() < 0.5,
+                "{said} is {} high",
+                at.height
+            );
+        }
     }
 
     #[test]

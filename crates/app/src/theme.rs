@@ -154,6 +154,12 @@ pub fn stat_tile_accent(_: &Theme) -> container::Style {
     surface(color::ACCENT_SOFT, color::ACCENT_BORDER, radius::R16)
 }
 
+/// A stat tile drawn inside a card: the page colour within the card, so that
+/// the balance hero's counts read as insets, as the prototype's `.tile` does.
+pub fn stat_tile_on_card(_: &Theme) -> container::Style {
+    surface(color::BG_APP, color::BORDER_SUBTLE, radius::R16)
+}
+
 /// An inset panel, such as a node tile: the page colour inside a card,
 /// radius 12, no border.
 pub fn inset(_: &Theme) -> container::Style {

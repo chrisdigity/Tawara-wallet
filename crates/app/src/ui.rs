@@ -56,6 +56,9 @@ pub mod ty {
     pub const INTRO: Type = Type::new(fonts::BODY, 14.0);
     pub const CARD_TITLE: Type = Type::new(fonts::DISPLAY_BOLD, 16.0);
     pub const SECTION_LABEL: Type = Type::new(fonts::DISPLAY_SEMIBOLD, 12.0);
+    /// A card's own header, larger than the accounts table's section label:
+    /// the prototype's `.seclab` against `.seclab.std`.
+    pub const SECTION_LABEL_LARGE: Type = Type::new(fonts::DISPLAY_SEMIBOLD, 18.0);
     pub const TABLE_HEADER: Type = Type::new(fonts::BODY_MEDIUM, 12.0);
     pub const TABLE_BODY: Type = Type::new(fonts::BODY, 13.0);
     pub const TABLE_NAME: Type = Type::new(fonts::BODY_MEDIUM, 13.0);
@@ -151,6 +154,16 @@ pub fn label<'a>(content: impl text::IntoFragment<'a>, ty: Type) -> Text<'a> {
 /// iced has no letter spacing.
 pub fn section_label<'a>(content: &str) -> Text<'a> {
     t(content.to_uppercase(), ty::SECTION_LABEL, color::TEXT_MUTED)
+}
+
+/// A card's own header: [`section_label`] at the larger size the balance hero
+/// and the add-account page use.
+pub fn section_label_large<'a>(content: &str) -> Text<'a> {
+    t(
+        content.to_uppercase(),
+        ty::SECTION_LABEL_LARGE,
+        color::TEXT_MUTED,
+    )
 }
 
 /// A page title over its subtitle.
