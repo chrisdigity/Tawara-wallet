@@ -33,7 +33,12 @@ use syn::ext::IdentExt;
 use syn::visit_mut::VisitMut;
 
 /// The one source the library may come from.
-const LIBRARY_GIT: &str = "https://github.com/adequatelimited/mcm-rust-cli-windows";
+///
+/// DEVELOPMENT OVERRIDE, reverted with the pin before any pull request: the
+/// maintainer's fork, whose `feature/keystore-v5` branch the development pin
+/// names. The upstream source is
+/// `https://github.com/adequatelimited/mcm-rust-cli-windows`.
+const LIBRARY_GIT: &str = "https://github.com/chrisdigity/mcm-rust-cli-windows";
 
 /// The library's package name.
 const LIBRARY: &str = "mochimo-crypto";

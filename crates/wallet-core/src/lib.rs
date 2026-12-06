@@ -116,7 +116,7 @@ pub const FEE_PER_DESTINATION: u64 = mochimo_crypto::consts::MFEE;
 /// The wallet library commit this build is pinned to, shown in Settings. The
 /// library carries no version to read; the policy tests check this against
 /// the workspace's `rev`.
-pub const LIBRARY_REV: &str = "12b1fee9afde5fdf049a97c4f320515cd9655c38";
+pub const LIBRARY_REV: &str = "da0ec0e224227e6ff41609160377748a3b36e951";
 
 /// How a new store's key is derived from its password.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

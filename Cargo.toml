@@ -24,11 +24,21 @@ repository = "https://github.com/adequatelimited/Tawara-wallet"
 # replacement or path override, and deny.toml refuses `raw-backend` in the
 # resolved graph.
 #
+# DEVELOPMENT OVERRIDE, to be reverted before any pull request. This pin
+# points at the maintainer's fork (`chrisdigity/mcm-rust-cli-windows`),
+# branch `feature/keystore-v5`, whose keystore-v5 metadata section and
+# awaiting-balance account add this wallet's account personalization
+# consumes. The override lives in one commit that touches only this line,
+# the matching `LIBRARY_REV` in wallet-core, and the policy test's URL
+# constant; that commit is reverted (or cherry-picked out) and the pin
+# re-set to the upstream library's merge revision before anything is
+# published.
+#
 # `native` plus `mesh-https` for TLS (rustls with `ring`, the one dependency
 # that compiles C). `raw-backend` is the library's test-only feature and stays
 # off, so the only path to a signature is `Keystore::sign_spend` behind an
 # `AdvanceReceipt`.
-mochimo-crypto = { git = "https://github.com/adequatelimited/mcm-rust-cli-windows", rev = "12b1fee9afde5fdf049a97c4f320515cd9655c38", default-features = false, features = ["native", "mesh-https"] }
+mochimo-crypto = { git = "https://github.com/chrisdigity/mcm-rust-cli-windows", rev = "da0ec0e224227e6ff41609160377748a3b36e951", default-features = false, features = ["native", "mesh-https"] }
 
 # The toolkit: iced 0.14 from the mobile fork, pinned by the full hash of its
 # release tag `v0.14.1-mobile.4`. The fork is iced's `0.14` branch plus
