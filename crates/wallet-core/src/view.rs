@@ -668,6 +668,14 @@ pub struct AccountRow {
     /// does not say whether a spend is outstanding, and this does, so that the
     /// polls carry on for a wallet opened during an outage (see [`Watch`]).
     pub reserved: bool,
+    /// Whether the person has archived the account, as the personalization
+    /// beside the store holds it (`crate::personalization`). The worker
+    /// builds every row with it `false` — the file is the application's, and
+    /// the worker never learns of it — and the application's merge annotates
+    /// the rows it is given from the file. Surfaces draw by it: edit mode
+    /// lists every account by it dimmed, and normal operation hides an
+    /// archived one the store knows holds nothing.
+    pub archived: bool,
 }
 
 impl AccountRow {
@@ -807,6 +815,7 @@ mod tests {
             spendable: false,
             number: Some(0),
             reserved: false,
+            archived: false,
         };
         let view = WalletView {
             dir: PathBuf::new(),
@@ -957,6 +966,7 @@ mod tests {
                     spendable: false,
                     number: None,
                     reserved: true,
+                    archived: false,
                 };
                 watch.read_row(&row);
                 assert!(!watch.asks(id, after), "{other:?}, then {after:?}");
@@ -1020,6 +1030,7 @@ mod tests {
             spendable: false,
             number: None,
             reserved,
+            archived: false,
         };
         let failed = [
             diverged(DivergenceKind::Unreachable),
@@ -1055,6 +1066,7 @@ mod tests {
             spendable: false,
             number: None,
             reserved: true,
+            archived: false,
         };
         for state in [
             diverged(DivergenceKind::Unreachable),
@@ -1090,6 +1102,7 @@ mod tests {
             spendable: false,
             number: None,
             reserved: false,
+            archived: false,
         };
         let live = outstanding(ReservationState::Live);
         let silent = diverged(DivergenceKind::Unreachable);
@@ -1208,6 +1221,7 @@ mod tests {
             spendable: false,
             number: None,
             reserved: true,
+            archived: false,
         };
         let live = outstanding(ReservationState::Live);
         let doubtful = diverged(DivergenceKind::NotFound);

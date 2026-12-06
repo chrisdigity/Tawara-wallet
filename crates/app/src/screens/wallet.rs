@@ -19,6 +19,7 @@ mod stake;
 
 use iced::widget::{column, container, row, rule, scrollable, space};
 use iced::{Alignment, Element, Length, Padding};
+use tawara_wallet_core::personalization;
 use tawara_wallet_core::view::{
     AccountId, AccountKind, AccountRow, AccountState, ReservationState,
 };
@@ -835,6 +836,35 @@ fn state_status(state: &AccountState) -> (&'static str, iced::Color) {
         state if crate::app::rolled_back(state) => ("Re-sending last spend", color::WARNING),
         AccountState::Diverged { .. } => ("No Coins Available", color::WARNING),
         AccountState::NotReconciled => ("Not yet confirmed", color::TEXT_MUTED),
+    }
+}
+
+/// Whether an archived account's row is drawn in normal operation: no, when
+/// the store knows it holds nothing and nothing is in flight, and yes,
+/// dimmed, in its stored position, for every other state
+/// ([`personalization::archived_drawn`], which holds the rule).
+#[must_use]
+pub(crate) fn dimmed(row: &AccountRow) -> bool {
+    row.archived && personalization::archived_drawn(&row.state)
+}
+
+/// Whether an account is offered by a picker: the send from-account, receive
+/// and stake choices, and a phone card's send from it. Accounts the person
+/// archived are left out of all of them, whatever they hold — a shelved
+/// account is not acted on by accident — while one asked for by name stands.
+#[must_use]
+pub(crate) fn pickable(row: &AccountRow) -> bool {
+    !row.archived
+}
+
+/// The ink an account's row's text is drawn in: the one its state asks for,
+/// or the muted one when the row is dimmed — archived, and standing only
+/// because of what it holds or what is in flight.
+pub(crate) fn row_ink(row: &AccountRow, plain: iced::Color) -> iced::Color {
+    if dimmed(row) {
+        color::TEXT_MUTED
+    } else {
+        plain
     }
 }
 

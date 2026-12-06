@@ -1050,6 +1050,7 @@ fn store_rows(store: &Keystore<Disk>) -> Result<Vec<AccountRow>, Refusal> {
             spendable: false,
             number: None,
             reserved: reserved_in(store, &h.tag),
+            archived: false,
         })
         .collect())
 }
@@ -1189,6 +1190,7 @@ fn wallet_rows<T: Transport>(wallet: &Wallet<Disk, T>) -> Result<Vec<AccountRow>
                 spendable,
                 number: None,
                 reserved: reserved_in(wallet.store(), &h.tag),
+                archived: false,
             }
         })
         .collect())

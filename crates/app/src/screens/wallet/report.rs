@@ -954,6 +954,7 @@ Nothing was sent."
             spendable: false,
             number: Some(0),
             reserved: false,
+            archived: false,
         };
         let r = done(Done::Settled, &row, "the library's page");
         assert_eq!(r.title, "Settled: the account spends again after Refresh");
@@ -971,6 +972,7 @@ Nothing was sent."
             spendable: true,
             number: Some(0),
             reserved: false,
+            archived: false,
         };
         let r = done(Done::Settled, &row, "the library's page");
         assert_eq!(r.title, "Settled: the account can spend again");

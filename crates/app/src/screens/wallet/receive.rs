@@ -10,7 +10,7 @@ use iced::widget::{column, container, qr_code, row, scrollable};
 use iced::{Alignment, Background, Color, Element, Length, Padding, Shadow};
 use tawara_wallet_core::view::AccountRow;
 
-use super::{CHECKING, destination, frame, name, shown_balance};
+use super::{CHECKING, destination, frame, name, pickable, shown_balance};
 use crate::app::{Message, Model, ReceivePage, WalletMsg, WalletPage};
 use crate::tap::tap;
 use crate::theme::{self, color, radius, space as sp};
@@ -60,9 +60,12 @@ pub fn view<'a>(
         .as_ref()
         .map_or(&[][..], |w| w.accounts.as_slice());
     // Every destination with its balance; a tap chooses it, and its code is
-    // drawn below.
+    // drawn below. Accounts the person archived are left out, whatever they
+    // hold: this is the picker, and funds reach a shelved account by any
+    // path that pays it, not by choosing it here.
+    let accounts: Vec<&AccountRow> = accounts.iter().filter(|a| pickable(a)).collect();
     let mut list = column![].spacing(sp::S8);
-    for account in accounts {
+    for account in &accounts {
         let id = account.id;
         let chosen = r.account == Some(id);
         let balance = t(

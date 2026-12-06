@@ -13,7 +13,7 @@ use tawara_wallet_core::view::{AccountRow, AccountState, DivergenceKind, Reserva
 
 use super::{
     NEW_ACCOUNT, action, balance_text, destination, destination_with_copy, figure, frame, kind,
-    name, report, row_of, status,
+    name, pickable, report, row_of, status,
 };
 use crate::app::{AccountPage, Message, Model, ReportKey, To, WalletMsg, WalletPage};
 use crate::icon::Icon;
@@ -121,25 +121,33 @@ fn panel<'a>(
                 WalletMsg::Open(To::Receive(Some(id))),
             )],
         ),
-        AccountState::InSync { .. } if account.spendable => (
-            ui::accent_callout(
-                Icon::ShieldCheck,
-                "Address confirmed",
-                "The chain holds this account at the key this keystore expects.",
-            ),
-            vec![
-                button(
+        // In sync and able to spend: Send from it, unless the person has
+        // archived the account, as the pickers leave it out of — its page
+        // offers no send from it either. Receive stays: funds may yet reach
+        // it, and looking at it is never acting on it.
+        AccountState::InSync { .. } if account.spendable => {
+            let mut buttons = Vec::new();
+            if pickable(account) {
+                buttons.push(button(
                     "Send from it",
                     theme::Button::Primary,
                     WalletMsg::Open(To::Send(Some(id))),
+                ));
+            }
+            buttons.push(button(
+                "Receive",
+                theme::Button::Secondary,
+                WalletMsg::Open(To::Receive(Some(id))),
+            ));
+            (
+                ui::accent_callout(
+                    Icon::ShieldCheck,
+                    "Address confirmed",
+                    "The chain holds this account at the key this keystore expects.",
                 ),
-                button(
-                    "Receive",
-                    theme::Button::Secondary,
-                    WalletMsg::Open(To::Receive(Some(id))),
-                ),
-            ],
-        ),
+                buttons,
+            )
+        }
         // In sync now, and set aside when the wallet opened: it spends only
         // once a refresh opens the wallet with it.
         AccountState::InSync { .. } => (
@@ -488,6 +496,27 @@ mod tests {
         };
         assert_eq!(drawn(landed), 1, "Settle, the fallback");
         assert_eq!(drawn(dead), 2, "no Settle");
+    }
+
+    #[test]
+    fn an_archived_accounts_page_keeps_receive_and_offers_no_send_from_it() {
+        // The send pickers leave a shelved account out, so its own page
+        // offers no send from it either, as its row's card does not. Receive
+        // stays: funds may yet reach it, and looking at it is never acting
+        // on it.
+        let mut wallet = sample::wallet_view();
+        let id = wallet.accounts[0].id;
+        wallet.accounts[0].archived = true;
+        let model = phone(wallet, id, None);
+        let drawn: Vec<String> = texts(crate::screens::view(&model), (360.0, 1200.0))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert!(
+            !drawn.iter().any(|line| line == "Send from it"),
+            "{drawn:?}"
+        );
+        assert!(drawn.iter().any(|line| line == "Receive"), "{drawn:?}");
     }
 
     #[test]

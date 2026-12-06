@@ -52,6 +52,12 @@ pub enum Icon {
     /// An arrow down, for moving an account's row down: Lucide's
     /// `arrow-down`, in the same 24 by 24 box and stroke.
     ArrowDown,
+    /// A box with its lid, for archiving an account: Lucide's `archive`, in
+    /// the same 24 by 24 box and stroke.
+    Archive,
+    /// The box with an arrow taken out of it, for unarchiving: Lucide's
+    /// `archive-restore`, in the same 24 by 24 box and stroke.
+    ArchiveRestore,
 }
 
 /// One drawn part of an icon.
@@ -200,6 +206,29 @@ impl Icon {
             ],
             Icon::ArrowUp => &[Path("m5 12 7-7 7 7M12 19V5")],
             Icon::ArrowDown => &[Path("M12 5v14m7-7-7 7-7-7")],
+            Icon::Archive => &[
+                Rect {
+                    x: 2.0,
+                    y: 3.0,
+                    w: 20.0,
+                    h: 5.0,
+                    r: 1.0,
+                },
+                Path("M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"),
+                Path("M10 12h4"),
+            ],
+            Icon::ArchiveRestore => &[
+                Rect {
+                    x: 2.0,
+                    y: 3.0,
+                    w: 20.0,
+                    h: 5.0,
+                    r: 1.0,
+                },
+                Path("M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"),
+                Path("M12 12v6"),
+                Path("m9 15 3 3 3-3"),
+            ],
         }
     }
 }
@@ -543,7 +572,7 @@ fn arc(
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 29] = [
+    const ALL: [Icon; 31] = [
         Icon::Wallet,
         Icon::Send,
         Icon::Receive,
@@ -573,6 +602,8 @@ mod tests {
         Icon::Pencil,
         Icon::ArrowUp,
         Icon::ArrowDown,
+        Icon::Archive,
+        Icon::ArchiveRestore,
     ];
 
     #[test]

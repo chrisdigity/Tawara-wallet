@@ -7,6 +7,9 @@ mod first_run;
 mod wallet;
 
 pub(crate) use first_run::phrase_words_drawn;
+// The dimmed-row predicate, for the application tests that assert it.
+#[cfg(test)]
+pub(crate) use wallet::dimmed;
 
 use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, scroll_to};
 use iced::advanced::widget::operation::{Focusable, Outcome, Scrollable};

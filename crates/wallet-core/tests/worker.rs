@@ -754,11 +754,99 @@ fn a_check_settles_a_landed_spend_and_says_what_it_did() {
     assert!(view.settled.is_empty());
 }
 
+// The user's story: a new account added while it awaits balance, archived
+// before its funds arrived, read with its balance by the app's minute-turn
+// check, unarchived -- and the send page still found no account that can
+// spend, until the wallet was opened again. The check that learns the
+// balance is what must make the account spendable: the library refuses
+// spends from an account it set aside at open, so the check that shows the
+// account funded reopens the wallet and the account rejoins, archive or not.
+#[test]
+fn a_balance_check_makes_a_funded_account_spendable_archived_or_not() {
+    let scratch = Scratch::new("check-rejoins-archived");
+    let (mut h, _) = funded(&scratch);
+
+    // The person adds the next account: awaiting balance, not spendable.
+    let added = match h.call(Command::Add) {
+        Reply::Added {
+            account_index,
+            account,
+            opened: Ok(view),
+            ..
+        } => {
+            assert_eq!(account_index, 1);
+            assert!(!row_of(&view, account).spendable, "{view:?}");
+            account
+        }
+        other => panic!("expected the added account, got {other:?}"),
+    };
+
+    // They archive it while it still awaits balance.
+    let mut document = Document::default();
+    document.set_archived(1, true);
+    assert!(matches!(
+        h.call(Command::SavePersonalization { document }),
+        Reply::PersonalizationSaved { .. }
+    ));
+
+    // Funds arrive at the archived account's address.
+    h.chain.hold(tag(1), address(1, 0), FUNDS);
+
+    // The wallet learns of the balance the way the minute-turn check does: a
+    // per-account status read, not a full refresh. The read shows the account
+    // funded, and the answer says it spends: the reply carries the reopened
+    // store, whose row is in sync, spendable, and still archived.
+    let (state, spendable, view) = match h.call(Command::Status {
+        account: added,
+        scan_to: None,
+    }) {
+        Reply::Status {
+            state, spendable, view, ..
+        } => (state, spendable, view),
+        other => panic!("expected the status, got {other:?}"),
+    };
+    assert_eq!(state, AccountState::InSync { balance: FUNDS });
+    assert!(spendable, "a funded account is spendable once its read says so");
+    let view = view.expect("the check that made the account rejoin carries the reopened store");
+    assert!(view.settled.is_empty(), "nothing landed to settle: {view:?}");
+    let row = row_of(&view, added);
+    assert_eq!(row.state, AccountState::InSync { balance: FUNDS }, "{row:?}");
+    assert!(row.spendable, "{row:?}");
+    assert!(row.archived, "the archive outlives the reopen: {row:?}");
+
+    // They unarchive it: Done saves a document with no archive flag.
+    let view = match h.call(Command::SavePersonalization {
+        document: Document::default(),
+    }) {
+        Reply::PersonalizationSaved { view } => view,
+        other => panic!("expected the save, got {other:?}"),
+    };
+    let row = row_of(&view, added);
+    assert!(!row.archived, "{view:?}");
+    assert!(
+        row.spendable,
+        "an unarchived funded account is spendable: {view:?}"
+    );
+
+    // The symptom the report began with is gone: the send page plans from it.
+    let plan = planned(h.call(Command::PlanSend {
+        spend: SpendRequest {
+            from: added,
+            destinations: vec![DestinationInput {
+                to: destination(0),
+                amount: Amount::Nano(100_000),
+                reference: String::new(),
+            }],
+            fee: None,
+            blk_to_live: 0,
+        },
+    }));
+    assert_eq!(plan.balance, FUNDS);
+}
+
 // The same promotion with no archive involved -- the isolation finding: the
 // archive flow was never load-bearing. A new account added while it awaits
-// balance is made spendable by the check that learns its balance. Its
-// archived twin, a_balance_check_makes_a_funded_account_spendable_archived_
-// or_not, rides with the commit that brought the archive.
+// balance is made spendable by the check that learns its balance.
 #[test]
 fn a_balance_check_makes_a_funded_account_spendable_without_an_archive() {
     let scratch = Scratch::new("check-rejoins");

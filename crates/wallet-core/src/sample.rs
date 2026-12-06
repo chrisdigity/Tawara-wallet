@@ -119,6 +119,7 @@ pub fn wallet_view() -> WalletView {
             spendable: true,
             number: Some(0),
             reserved: false,
+            archived: false,
         },
         AccountRow {
             id: AccountId::from_tag(tag(2)),
@@ -132,6 +133,7 @@ pub fn wallet_view() -> WalletView {
             spendable: false,
             number: Some(1),
             reserved: true,
+            archived: false,
         },
         AccountRow {
             id: AccountId::from_tag(tag(3)),
@@ -141,6 +143,7 @@ pub fn wallet_view() -> WalletView {
             spendable: false,
             number: None,
             reserved: false,
+            archived: false,
         },
     ];
     WalletView {
@@ -188,6 +191,7 @@ pub fn new_view() -> WalletView {
             spendable: false,
             number: Some(0),
             reserved: false,
+            archived: false,
         }],
         opened: true,
         notice: None,

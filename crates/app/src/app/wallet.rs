@@ -740,8 +740,11 @@ pub enum WalletMsg {
     EditUp(usize),
     /// The edit list's row `n` moved one place down.
     EditDown(usize),
-    /// Edit mode's Done: the staged names and order saved, once, to the
-    /// store's metadata through the worker.
+    /// The edit list's row `n`'s archive state, put the other way: an account
+    /// archived, or an archived one put back. Staged only, until Done saves.
+    EditArchive(usize),
+    /// Edit mode's Done: the staged names, order and archive states saved,
+    /// once, to the store's metadata.
     EditDone,
     /// Edit mode's Cancel: everything staged discarded.
     EditCancel,
@@ -1019,11 +1022,15 @@ const CANNOT_SPEND: &str = "This account cannot spend now. An account spends onc
                                 account, or Refresh the wallet first.";
 
 /// The accounts a spend may be planned from now.
-fn spendable(wallet: Option<&WalletView>) -> impl Iterator<Item = AccountId> + '_ {
+/// The accounts a spend may be laid out from now, in the wallet's order:
+/// those that can spend, less the accounts the person archived — the
+/// pickers leave a shelved account out, the from-account's among them,
+/// whatever it holds.
+pub(crate) fn spendable(wallet: Option<&WalletView>) -> impl Iterator<Item = AccountId> + '_ {
     wallet
         .into_iter()
         .flat_map(|w| w.accounts.iter())
-        .filter(|a| a.spendable)
+        .filter(|a| a.spendable && !a.archived)
         .map(|a| a.id)
 }
 
@@ -1644,7 +1651,13 @@ impl App {
         self.leave_page();
         let phone = self.model.phone();
         let wallet = self.model.wallet.as_ref();
-        let first = wallet.and_then(|w| w.accounts.first()).map(|a| a.id);
+        // The account a page that was given none starts on: the first that is
+        // not archived, as the pickers leave the archived out, so a page's
+        // default never puts a shelved account in the person's way. One asked
+        // for stands, archived or not: the page says what stands.
+        let first = wallet
+            .and_then(|w| w.accounts.iter().find(|a| !a.archived))
+            .map(|a| a.id);
         let mut receive = None;
         let page = match to {
             To::Dashboard => Page::Dashboard,
@@ -2508,7 +2521,8 @@ impl App {
                     return Task::none();
                 };
                 // Edit mode stages a copy of what the store holds: the
-                // rows in their display order, each with its saved name.
+                // rows in their display order, each with its saved name
+                // and archive flag.
                 let draft = EditAccounts::open(&self.model.personalization, &w.accounts);
                 if let Some(p) = self.wallet_page() {
                     p.edit = Some(draft);
@@ -2523,6 +2537,22 @@ impl App {
             }
             WalletMsg::EditUp(n) => self.edit_move(n, false),
             WalletMsg::EditDown(n) => self.edit_move(n, true),
+            WalletMsg::EditArchive(n) => {
+                // An account archived, or an archived one put back: staged
+                // only, until Done saves. Archiving takes the account out
+                // of the display order; unarchiving puts it back by the
+                // positional rule.
+                if let Some(p) = self.wallet_page()
+                    && let Some(edit) = p.edit.as_mut()
+                    && let Some(row) = edit.rows.get(n)
+                {
+                    if row.archived {
+                        edit.unarchive(n);
+                    } else {
+                        edit.archive(n);
+                    }
+                }
+            }
             WalletMsg::EditDone => self.edit_done(),
             WalletMsg::EditCancel => {
                 // Everything staged is discarded: nothing is written.

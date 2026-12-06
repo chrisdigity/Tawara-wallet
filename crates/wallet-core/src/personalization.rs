@@ -29,16 +29,16 @@
 //!
 //! An account entry is keyed by the account's derivation index, the number
 //! the command line's `restore --account N` names it by, and carries an
-//! optional `name` and an optional `archived` flag; `archived` is read and
-//! kept, and nothing sets it yet. An `order` array of derivation indices
-//! gives the full custom display order of the accounts that are not
+//! optional `name` and an optional `archived` flag -- edit mode's Done sets
+//! both, and saves them in the one write. An `order` array of derivation
+//! indices gives the full custom display order of the accounts that are not
 //! archived. Omission is the default everywhere: a missing name entry means
 //! the default name, a missing flag means not archived, an absent document
 //! or an absent `order` means derivation index order. A field this version
 //! does not know is ignored on read, and bytes that cannot be read as this
 //! version's document read as the defaults, whole. Entries for indices the
 //! store does not hold are kept, never pruned, so a store an account
-//! returns to still has its name and its place.
+//! returns to still has its name, its place, and its archive state.
 //!
 //! # Names
 //!
@@ -53,7 +53,7 @@ use core::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::view::{AccountId, AccountRow};
+use crate::view::{AccountId, AccountRow, AccountState};
 
 /// The one key the wallet keeps in the keystore's wallet-scoped metadata,
 /// reverse-DNS style as the library's convention asks. The document's
@@ -115,8 +115,8 @@ pub struct AccountEntry {
     /// The name the person chose for the account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Whether the account is archived. Nothing sets this yet; a document
-    /// that carries it keeps it, and no account renders by it.
+    /// Whether the account is archived: edit mode's Done writes it, and the
+    /// merge reads it onto the rows, by which the surfaces draw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }
@@ -234,7 +234,9 @@ impl Document {
         self.entry(index)?.name.as_deref()
     }
 
-    /// The document's `archived` flag for `index`, if it holds one.
+    /// The document's `archived` flag for `index`, if it holds one. Edit
+    /// mode stages the flag and Done writes it; the surfaces draw by what
+    /// [`merge`] reads onto the rows.
     #[must_use]
     pub fn archived(&self, index: u32) -> Option<bool> {
         self.entry(index)?.archived
@@ -260,6 +262,37 @@ impl Document {
     pub fn account_mut(&mut self, index: u32) -> &mut AccountEntry {
         self.accounts.entry(index).or_default()
     }
+
+    /// Records whether the account is archived. `false` takes the flag away
+    /// -- unarchiving leaves no trace in the document -- and an entry left
+    /// with nothing in it is removed, for it holds nothing.
+    pub fn set_archived(&mut self, index: u32, archived: bool) {
+        if archived {
+            self.accounts.entry(index).or_default().archived = Some(true);
+        } else if let Some(entry) = self.accounts.get_mut(&index) {
+            entry.archived = None;
+            if entry.is_empty() {
+                self.accounts.remove(&index);
+            }
+        }
+    }
+}
+
+/// Whether an archived account in `state` stands in normal operation, dimmed,
+/// in its stored position. It does, unless the store knows it holds nothing
+/// and nothing is in flight -- in sync at zero balance, or awaiting first
+/// balance. Every other state keeps it drawn: a non-zero balance, a spend
+/// outstanding or landed, a divergence, or no reconciliation yet -- an unknown
+/// balance is never treated as an empty one. Funds reaching an archived
+/// account by any path put it in one of those states, so the next background
+/// check draws its row again. Edit mode draws every account, whatever this
+/// says, and the wallet's total counts every account.
+#[must_use]
+pub fn archived_drawn(state: &AccountState) -> bool {
+    !matches!(
+        state,
+        AccountState::InSync { balance: 0 } | AccountState::AwaitingBalance { .. }
+    )
 }
 
 /// The document's order applied to `rows`: the accounts the order lists,
@@ -272,8 +305,15 @@ impl Document {
 ///
 /// The merge annotates, never removes: every row given keeps its place in
 /// the data, and the names the document holds are read from it as rows are
-/// drawn, so a row's state may move under it while its place does not.
+/// drawn, so a row's state may move under it while its place does not. The
+/// archive flag the document holds for an account is read onto its row, and
+/// the rows keep their flags whatever their state, so an account funds
+/// reach again is drawn again, by the surfaces that hide an archived one
+/// they know holds nothing.
 pub fn merge(rows: &mut [AccountRow], document: &Document) {
+    for row in rows.iter_mut() {
+        row.archived = row.number.is_some_and(|index| document.archived(index) == Some(true));
+    }
     rows.sort_by_key(|row| {
         row.number
             .and_then(|index| document.order.iter().position(|held| *held == index))
@@ -281,8 +321,22 @@ pub fn merge(rows: &mut [AccountRow], document: &Document) {
     });
 }
 
+/// The unarchive re-entry rule, positional, as the edit-mode design settled
+/// it: `index` inserts into the display list at the position its derivation
+/// index names, capped at the list's end. `None` -- no custom order staged
+/// or saved -- stays `None`: nothing is written, and derivation index order
+/// places the account. The rule never reorders the accounts already listed.
+#[must_use]
+pub fn unarchive_insert(order: Option<&[u32]>, index: u32) -> Option<Vec<u32>> {
+    let order = order?;
+    let mut list = order.to_vec();
+    let at = usize::try_from(index).unwrap_or(list.len()).min(list.len());
+    list.insert(at, index);
+    Some(list)
+}
+
 /// One account as staged in edit mode: the account, its derivation index,
-/// and the name typed for it, as typed.
+/// the name typed for it, and its staged archive flag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditAccount {
     /// The account the row stages, as every later command addresses it.
@@ -293,6 +347,9 @@ pub struct EditAccount {
     pub number: u32,
     /// The name typed for it, as typed: cleaned only when Done saves.
     pub name: String,
+    /// Whether the account is staged archived. The row is drawn dimmed
+    /// while it stands.
+    pub archived: bool,
 }
 
 /// Edit mode's draft: a staged copy of what the document holds, mutated by
@@ -320,8 +377,8 @@ pub struct EditAccounts {
 impl EditAccounts {
     /// The draft edit mode opens with: every account the store holds that
     /// carries a derivation index, in the display order the saved document
-    /// gives them, each with its saved name, and the saved order staged as
-    /// it stands.
+    /// gives them, each with its saved name and archive flag, and the saved
+    /// order staged as it stands.
     #[must_use]
     pub fn open(saved: &Document, rows: &[AccountRow]) -> EditAccounts {
         let mut ordered = rows.to_vec();
@@ -335,6 +392,7 @@ impl EditAccounts {
                         account: row.id,
                         number,
                         name: saved.name(number).unwrap_or_default().to_owned(),
+                        archived: row.archived,
                     })
                 })
                 .collect(),
@@ -351,27 +409,40 @@ impl EditAccounts {
     }
 
     /// The staged row `n` moved one place: up, unless it is the first, or
-    /// down, unless it is the last. Nothing else staged changes its relative
-    /// place. The display order is written from the rows as they then stand,
+    /// down, unless it is the last. A staged archived row is not in the
+    /// display list and does not move; an active row moves past one without
+    /// moving the archive. Nothing else staged changes its relative place.
+    /// The display order is written from the active rows as they then stand,
     /// so an account a saved order does not name -- one added since -- keeps
     /// the place the swap gives it, and the first swap with no custom order
     /// writes the index-ordered list even if the rows are swapped straight
     /// back.
     pub fn swap(&mut self, n: usize, down: bool) {
-        let to = if down { n + 1 } else { n.saturating_sub(1) };
-        if to == n || to >= self.rows.len() {
+        // The display list as it stands: the order staged when one is, else
+        // the active rows in the order they came. It is written back whole,
+        // so an account the saved order does not name -- one added since --
+        // moves with the rest instead of being offered a move the order
+        // would discard. The first swap with no order still writes the
+        // index-ordered list, even if the rows are swapped straight back.
+        // An archived row is not in the display list and does not move.
+        let active: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !row.archived)
+            .map(|(n, _)| n)
+            .collect();
+        let Some(at) = active.iter().position(|held| *held == n) else {
+            return;
+        };
+        let to = if down { at + 1 } else { at.saturating_sub(1) };
+        if to == at || to >= active.len() {
             return;
         }
-        // The display list as it stands: the order staged when one is, else
-        // the rows in the order they came. It is written back whole, so an
-        // account the saved order does not name -- one added since -- moves
-        // with the rest instead of being offered a move the order would
-        // discard. The first swap with no order still writes the
-        // index-ordered list, even if the rows are swapped straight back.
-        let mut display: Vec<u32> = self.rows.iter().map(|row| row.number).collect();
-        display.swap(n, to);
+        let mut display: Vec<u32> = active.iter().map(|m| self.rows[*m].number).collect();
+        display.swap(at, to);
         self.order = Some(display);
-        self.rows.swap(n, to);
+        self.rows.swap(n, active[to]);
     }
 
     /// Done: the one document the save writes, applied over `saved`. Each
@@ -385,11 +456,44 @@ impl EditAccounts {
         let mut document = saved.clone();
         for row in &self.rows {
             document.set_name(row.number, clean_name(&row.name));
+            document.set_archived(row.number, row.archived);
         }
         document.order = self.order.clone().unwrap_or_default();
         document
     }
 
+
+    /// The staged row `n` put away. It leaves the display order -- the
+    /// order the save writes holds the accounts that are not archived --
+    /// and nothing else staged moves with it. Archiving never deletes
+    /// anything: the row stands dimmed where it was, and Done writes the
+    /// flag.
+    pub fn archive(&mut self, n: usize) {
+        let Some(row) = self.rows.get_mut(n) else {
+            return;
+        };
+        row.archived = true;
+        if let Some(order) = &mut self.order {
+            order.retain(|held| *held != row.number);
+        }
+    }
+
+    /// The staged row `n` put back. It re-enters the display order by the
+    /// positional rule: at the list position its derivation index names,
+    /// capped at the list's end -- so custom list [4, 0, 1, 3] with #2
+    /// unarchived gives [4, 0, 2, 1, 3]. With no custom order staged,
+    /// nothing is written: derivation index order places it. Unarchiving
+    /// twice is unarchiving once; several in one edit session apply in
+    /// turn, each against the list as it then stands.
+    pub fn unarchive(&mut self, n: usize) {
+        let Some(row) = self.rows.get_mut(n) else {
+            return;
+        };
+        row.archived = false;
+        if let Some(order) = self.order.as_mut() {
+            *order = unarchive_insert(Some(order), row.number).unwrap_or_default();
+        }
+    }
 
     /// The save was refused: what the interface shows while the staging
     /// stands.
@@ -425,6 +529,7 @@ mod tests {
             spendable: true,
             number: Some(n),
             reserved: false,
+            archived: false,
         }
     }
 
@@ -492,6 +597,44 @@ mod tests {
         let two_at = text.find(r#""2":{"name":"Two"}"#).expect("two is written");
         let ten_at = text.find(r#""10":{"name":"Ten"}"#).expect("ten is written");
         assert!(two_at < ten_at, "ten sorts after two, numerically: {text}");
+    }
+
+    #[test]
+    fn an_account_archived_is_flagged_and_one_unarchived_leaves_no_trace() {
+        let mut document = Document::default();
+        document.set_archived(1, true);
+        assert_eq!(document.archived(1), Some(true));
+        // The flag survives a round trip through the document's own shape.
+        let bytes = encode(&document).expect("the document fits");
+        assert_eq!(decode(&bytes).archived(1), Some(true));
+        // Archived beside a name, then unarchived: the name stays, the flag
+        // goes, and the entry holds what is left.
+        document.set_name(1, Some("Savings".to_owned()));
+        document.set_archived(1, false);
+        assert_eq!(document.name(1), Some("Savings"));
+        assert_eq!(document.archived(1), None);
+        let bytes = encode(&document).expect("the document fits");
+        assert_eq!(decode(&bytes).archived(1), None);
+        // Unarchiving an account the document holds nothing else of removes
+        // its entry whole, and archiving an account with no entry makes one.
+        document.set_archived(2, false);
+        assert!(document.entry(2).is_none());
+        document.set_archived(3, true);
+        assert_eq!(document.archived(3), Some(true));
+    }
+
+    #[test]
+    fn what_is_written_reads_back() {
+        let mut document = Document::default();
+        document.set_name(1, Some("Savings".to_owned()));
+        document.set_archived(2, true);
+        document.order = vec![3, 1, 2];
+        let bytes = encode(&document).expect("the document fits");
+        assert_eq!(decode(&bytes), document);
+        assert_eq!(
+            decode(&encode(&Document::default()).expect("the defaults fit")),
+            Document::default()
+        );
     }
 
     #[test]
@@ -693,6 +836,63 @@ mod tests {
     }
 
     #[test]
+    fn an_archived_account_is_drawn_exactly_while_its_holding_is_not_known_empty_and_idle() {
+        use crate::view::ReservationState;
+        // The two states that hide an archived account: in sync at zero
+        // balance, and awaiting its first balance.
+        assert!(!archived_drawn(&AccountState::InSync { balance: 0 }));
+        assert!(!archived_drawn(&AccountState::AwaitingBalance {
+            position: Some(0)
+        }));
+        assert!(!archived_drawn(&AccountState::AwaitingBalance {
+            position: None
+        }));
+        // Every other state keeps the row drawn: something held, something in
+        // flight, something unexplained, something never reconciled.
+        assert!(archived_drawn(&AccountState::InSync { balance: 1 }));
+        assert!(archived_drawn(&AccountState::InSync { balance: u64::MAX }));
+        assert!(archived_drawn(&AccountState::SpendOutstanding {
+            balance: 0,
+            spent_index: 1,
+            reservation: ReservationState::Live,
+        }));
+        assert!(archived_drawn(&AccountState::SpendLanded {
+            balance: 0,
+            spent_index: 1,
+            settled_index: 2,
+        }));
+        assert!(archived_drawn(&AccountState::NotReconciled));
+        let diverged = crate::view::AccountState::Diverged {
+            kind: crate::view::DivergenceKind::Unlocated,
+            report: String::new(),
+            advance_to: None,
+            rollback_to: None,
+            reverted_settle: false,
+        };
+        assert!(archived_drawn(&diverged));
+    }
+
+    #[test]
+    fn the_merge_reads_the_archive_flag_onto_the_rows_and_leaves_the_rest_where_it_was() {
+        let mut rows = vec![row(1), row(2), row(3)];
+        let mut document = Document::default();
+        document.set_archived(2, true);
+        document.set_name(3, Some("Kept".to_owned()));
+        merge(&mut rows, &document);
+        assert!(
+            !rows[0].archived,
+            "an account the document says nothing of is not"
+        );
+        assert!(rows[1].archived, "the flagged row carries the flag");
+        assert!(!rows[2].archived, "a name is not a flag");
+        // The rows' states, numbers and places in the data are untouched: the
+        // merge annotates, never removes.
+        assert_eq!(rows[0].state, row(1).state);
+        assert_eq!(rows[1].number, row(2).number);
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
     fn the_merge_leaves_every_row_it_is_given_in_the_data() {
         let mut rows = vec![row(1), row(2), row(3)];
         let before = rows.clone();
@@ -801,5 +1001,85 @@ mod tests {
         // A save that answers clears it.
         let document = draft.done(&saved);
         assert_eq!(document, saved);
+    }
+
+    #[test]
+    fn an_account_archived_in_the_draft_leaves_the_order_and_done_writes_the_flag() {
+        let saved = Document::default();
+        let mut draft = EditAccounts::open(&saved, &[row(0), row(1), row(2)]);
+        draft.swap(2, false);
+        // A custom order is staged: [0, 2, 1].
+        draft.archive(1);
+        // The archived account -- #2 -- leaves the order; the rows keep it,
+        // dimmed.
+        assert!(draft.rows[1].archived);
+        assert_eq!(draft.rows.len(), 3, "archiving never deletes anything");
+        let document = draft.done(&saved);
+        assert_eq!(document.order, vec![0, 1]);
+        assert_eq!(document.archived(2), Some(true));
+        assert_eq!(document.archived(0), None);
+
+        // Done over a saved flag: unarchiving in the draft takes it away,
+        // and an entry left with nothing in it goes with it.
+        let mut saved = document;
+        saved.set_name(2, Some("Cold".to_owned()));
+        let mut draft = EditAccounts::open(&saved, &[row(0), row(1), row(2)]);
+        assert!(draft.rows[2].archived, "the saved flag is staged");
+        draft.unarchive(2);
+        assert!(!draft.rows[2].archived);
+        let document = draft.done(&saved);
+        assert_eq!(document.archived(2), None, "unarchiving leaves no trace");
+        assert_eq!(document.name(2), Some("Cold"), "the name stays");
+    }
+
+    #[test]
+    fn unarchiving_reenters_by_the_positional_rule() {
+        let mut saved = Document::default();
+        // The walkthrough's seed: custom order [4, 0, 1, 3], #2 archived.
+        saved.order = vec![4, 0, 1, 3];
+        saved.set_archived(2, true);
+        let rows = [row(0), row(1), row(2), row(3), row(4)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        // #2 sits staged archived, after the accounts the order lists.
+        let staged: Vec<u32> = draft.rows.iter().map(|r| r.number).collect();
+        assert_eq!(staged, vec![4, 0, 1, 3, 2]);
+        let archived: Vec<bool> = draft.rows.iter().map(|r| r.archived).collect();
+        assert_eq!(archived, vec![false, false, false, false, true]);
+
+        draft.unarchive(4);
+        // The quirk, exactly as settled: [4, 0, 2, 1, 3].
+        assert_eq!(draft.order.as_deref(), Some(&[4, 0, 2, 1, 3][..]));
+        let document = draft.done(&saved);
+        assert_eq!(document.order, vec![4, 0, 2, 1, 3]);
+        assert_eq!(document.archived(2), None);
+    }
+
+    #[test]
+    fn unarchiving_with_no_custom_order_writes_nothing_and_twice_is_once() {
+        let saved = Document::default();
+        let rows = [row(0), row(1)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        draft.archive(0);
+        assert!(draft.order.is_none(), "archiving stages no order");
+        draft.unarchive(0);
+        // No custom order exists, so none is written: index order places
+        // the account.
+        assert!(draft.order.is_none());
+        assert!(draft.done(&saved).order.is_empty());
+
+        // Several unarchives in one session apply in turn, each against the
+        // list as it then stands.
+        let mut saved = Document::default();
+        saved.order = vec![1, 0];
+        saved.set_archived(3, true);
+        saved.set_archived(2, true);
+        let rows = [row(0), row(1), row(2), row(3)];
+        let mut draft = EditAccounts::open(&saved, &rows);
+        draft.unarchive(2);
+        assert_eq!(draft.order.as_deref(), Some(&[1, 0, 2][..]));
+        draft.unarchive(3);
+        // #3's position in the list as it then stands: appended, at the
+        // position its index names, capped at the list's end.
+        assert_eq!(draft.order.as_deref(), Some(&[1, 0, 2, 3][..]));
     }
 }

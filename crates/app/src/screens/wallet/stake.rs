@@ -18,7 +18,7 @@ use tawara_wallet_core::staking::{
     FEE, StakeAction, StakePlanView, StakeView, TierChoice, days_and_hours,
 };
 
-use super::{account_choice, frame};
+use super::{account_choice, frame, pickable};
 use crate::app::{Message, Model, StakePage, StakeVerb, WalletMsg, WalletPage};
 use crate::icon::Icon;
 use crate::theme::{self, color, space as sp};
@@ -147,9 +147,14 @@ pub fn view<'a>(model: &'a Model, page: &'a WalletPage, s: &'a StakePage) -> Ele
             compact,
             column![
                 ui::section_label("Account"),
-                account_choice(model, accounts.iter().map(|a| a.id), s.account, |id| {
-                    WalletMsg::StakeFor(id).into()
-                }),
+                // Accounts the person archived are left out of the choice,
+                // as they are out of every picker.
+                account_choice(
+                    model,
+                    accounts.iter().filter(|a| pickable(a)).map(|a| a.id),
+                    s.account,
+                    |id| WalletMsg::StakeFor(id).into(),
+                ),
             ]
             .spacing(sp::S12),
         )

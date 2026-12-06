@@ -10,12 +10,13 @@ use iced::widget::text::{Shaping, Text, Wrapping};
 use iced::widget::{Id, Row, column, container, row, space, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use tawara_wallet_core::explorer::{BlockAt, BlockKind};
+use tawara_wallet_core::personalization::archived_drawn;
 use tawara_wallet_core::preferences::AmountUnit;
 use tawara_wallet_core::view::{AccountRow, AccountState, Total, WalletView};
 
 use super::{
     NOTHING_RECEIVED, NOTHING_YET, action, balance_text, destination, destination_with_copy, frame,
-    name, pair, report, status,
+    name, pair, pickable, report, row_ink, status,
 };
 use crate::app::{Message, Model, ReportKey, To, WalletMsg, WalletPage, minutes};
 use tawara_wallet_core::personalization::{EditAccount, EditAccounts};
@@ -350,6 +351,7 @@ fn accounts<'a>(
     const STATUS: u16 = 4;
     const ACTION: f32 = 88.0;
     let unit = model.prefs.unit;
+    let rows: Vec<&AccountRow> = rows.iter().filter(|a| drawn(a)).collect();
     let head = |label: &'static str, portion: u16, right: bool| {
         container(t(label, ty::TABLE_HEADER, color::TEXT_MUTED))
             .width(Length::FillPortion(portion))
@@ -382,6 +384,7 @@ fn accounts<'a>(
     for (n, account) in rows.iter().enumerate() {
         let shown = destination(account.id);
         let (word, ink) = status(account);
+        let ink = row_ink(account, ink);
         let balance = balance_text(model, account, "—", false);
         let open = WalletMsg::Open(To::Account(account.id));
         // An account that offers Copy has it straight after its destination,
@@ -393,9 +396,15 @@ fn accounts<'a>(
             review(model, ink, open.clone())
         };
         let address: Element<'a, Message> = if copies {
-            destination_with_copy(page, shown, ty::MONO, color::TEXT_SECONDARY, action_id(n))
+            destination_with_copy(
+                page,
+                shown,
+                ty::MONO,
+                row_ink(account, color::TEXT_SECONDARY),
+                action_id(n),
+            )
         } else {
-            t(shown, ty::MONO, color::TEXT_SECONDARY)
+            t(shown, ty::MONO, row_ink(account, color::TEXT_SECONDARY))
                 .wrapping(Wrapping::WordOrGlyph)
                 .into()
         };
@@ -404,7 +413,7 @@ fn accounts<'a>(
                 iced::widget::button(t(
                     name(model, account.id),
                     ty::TABLE_NAME,
-                    color::TEXT_PRIMARY
+                    row_ink(account, color::TEXT_PRIMARY),
                 ))
                 .padding(0)
                 .style(theme::button(theme::Button::Bare))
@@ -412,9 +421,13 @@ fn accounts<'a>(
                 .width(Length::FillPortion(ACCOUNT)),
                 container(address).width(Length::FillPortion(DESTINATION)),
                 container(
-                    t(balance, ty::TABLE_AMOUNT, color::TEXT_PRIMARY)
-                        .wrapping(Wrapping::WordOrGlyph)
-                        .align_x(Alignment::End),
+                    t(
+                        balance,
+                        ty::TABLE_AMOUNT,
+                        row_ink(account, color::TEXT_PRIMARY)
+                    )
+                    .wrapping(Wrapping::WordOrGlyph)
+                    .align_x(Alignment::End),
                 )
                 .width(Length::FillPortion(BALANCE))
                 .align_x(Alignment::End),
@@ -474,15 +487,27 @@ fn phone_accounts<'a>(
     page: &'a WalletPage,
     rows: &'a [AccountRow],
 ) -> Element<'a, Message> {
+    let rows: Vec<&AccountRow> = rows.iter().filter(|a| drawn(a)).collect();
     let mut list = column![].width(Length::Fill);
     for (n, account) in rows.iter().enumerate() {
         let open = page.expanded == Some(account.id);
         let (word, ink) = status(account);
+        let ink = row_ink(account, ink);
         let balance = balance_text(model, account, "—", true);
         let mut head = column![
             row![
-                t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY).width(Length::Fill),
-                t(balance, ty::TABLE_AMOUNT, color::TEXT_PRIMARY).wrapping(Wrapping::WordOrGlyph),
+                t(
+                    name(model, account.id),
+                    ty::TABLE_NAME,
+                    row_ink(account, color::TEXT_PRIMARY),
+                )
+                .width(Length::Fill),
+                t(
+                    balance,
+                    ty::TABLE_AMOUNT,
+                    row_ink(account, color::TEXT_PRIMARY)
+                )
+                .wrapping(Wrapping::WordOrGlyph),
             ]
             .spacing(sp::S12)
             .align_y(Alignment::Center),
@@ -552,8 +577,15 @@ fn account_card<'a>(
 ) -> Element<'a, Message> {
     let shown = destination(account.id);
     let (word, ink) = status(account);
+    let ink = row_ink(account, ink);
     let mut actions = row![].spacing(sp::S8);
-    if matches!(account.state, AccountState::InSync { .. }) && account.spendable {
+    // An archived account is out of the pickers, so its card offers no send
+    // from it either; Receive and Open stay, for funds may yet reach it, and
+    // looking at it is never acting on it.
+    if pickable(account)
+        && matches!(account.state, AccountState::InSync { .. })
+        && account.spendable
+    {
         actions = actions.push(
             container(action(
                 model,
@@ -595,7 +627,7 @@ fn account_card<'a>(
             page,
             shown,
             ty::MONO_WORD,
-            color::TEXT_PRIMARY,
+            row_ink(account, color::TEXT_PRIMARY),
             card_id(n, "copy")
         ),
         ui::divider(),
@@ -624,10 +656,12 @@ fn stacked<'a>(
     rows: &'a [AccountRow],
 ) -> Element<'a, Message> {
     let idle = model.busy.is_none();
+    let rows: Vec<&AccountRow> = rows.iter().filter(|a| drawn(a)).collect();
     let mut list = column![].width(Length::Fill);
     for (n, account) in rows.iter().enumerate() {
         let shown = destination(account.id);
         let (word, ink) = status(account);
+        let ink = row_ink(account, ink);
         let balance = balance_text(model, account, "—", false);
         // As on the desktop's table, Copy stands straight after the
         // destination, and the last line holds Review alone.
@@ -637,14 +671,18 @@ fn stacked<'a>(
                 page,
                 shown,
                 ty::MONO_SMALL,
-                color::TEXT_SECONDARY,
+                row_ink(account, color::TEXT_SECONDARY),
                 action_id(n),
             )
         } else {
-            t(shown, ty::MONO_SMALL, color::TEXT_SECONDARY)
-                .wrapping(Wrapping::WordOrGlyph)
-                .width(Length::Fill)
-                .into()
+            t(
+                shown,
+                ty::MONO_SMALL,
+                row_ink(account, color::TEXT_SECONDARY),
+            )
+            .wrapping(Wrapping::WordOrGlyph)
+            .width(Length::Fill)
+            .into()
         };
         let act: Element<'a, Message> = if copies {
             space().into()
@@ -656,8 +694,12 @@ fn stacked<'a>(
         let item = tap(container(
             column![
                 row![
-                    t(name(model, account.id), ty::TABLE_NAME, color::TEXT_PRIMARY)
-                        .width(Length::Fill),
+                    t(
+                        name(model, account.id),
+                        ty::TABLE_NAME,
+                        row_ink(account, color::TEXT_PRIMARY),
+                    )
+                    .width(Length::Fill),
                     row![ui::dot(ink, 6.0), t(word, ty::TABLE_BODY, ink)]
                         .spacing(sp::S6)
                         .align_y(Alignment::Center),
@@ -667,8 +709,12 @@ fn stacked<'a>(
                 .width(Length::Fill),
                 address,
                 row![
-                    t(balance, ty::TABLE_AMOUNT, color::TEXT_PRIMARY)
-                        .wrapping(Wrapping::WordOrGlyph),
+                    t(
+                        balance,
+                        ty::TABLE_AMOUNT,
+                        row_ink(account, color::TEXT_PRIMARY)
+                    )
+                    .wrapping(Wrapping::WordOrGlyph),
                     space().width(Length::Fill),
                     act,
                 ]
@@ -706,12 +752,22 @@ fn stacked<'a>(
     .into()
 }
 
+/// Whether an account's row is drawn here, in normal operation: every
+/// account the person has not archived, and an archived one whenever the
+/// store does not know it holds nothing and idle — in its stored position,
+/// dimmed ([`archived_drawn`]). Edit mode draws every account, and the
+/// wallet's total counts every account whatever this says.
+fn drawn(account: &AccountRow) -> bool {
+    !account.archived || archived_drawn(&account.state)
+}
+
 /// The accounts in edit mode, from the pencil beside "Add account": one
 /// list, every account in the order being staged, each row an outlined name
-/// box with its destination, its live state and its balance under it, and
-/// up and down controls at its side. Done saves once; Cancel discards
-/// everything staged. The rows are the store's, so balances and statuses
-/// keep moving under the staging while it is drawn.
+/// box with its destination, its live state and its balance under it, up and
+/// down controls at its side, and the archive control, which reads
+/// "Unarchive" on a row staged archived, drawn dimmed in its place. Done
+/// saves once; Cancel discards everything staged. The rows are the store's,
+/// so balances and statuses keep moving under the staging while it is drawn.
 fn edit_list<'a>(
     model: &'a Model,
     page: &'a WalletPage,
@@ -726,6 +782,13 @@ fn edit_list<'a>(
             .and_then(|w| w.accounts.iter().find(|row| row.id == staged.account));
         if let Some(account) = live {
             let (word, ink) = status(account);
+            // A row staged archived is dimmed in its place, whatever its
+            // state: in edit mode nothing of it is hidden.
+            let ink = if staged.archived {
+                color::TEXT_MUTED
+            } else {
+                ink
+            };
             body = body.push(
                 row![
                     t(
@@ -741,7 +804,11 @@ fn edit_list<'a>(
                     t(
                         balance_text(model, account, "—", true),
                         ty::TABLE_AMOUNT,
-                        color::TEXT_PRIMARY
+                        if staged.archived {
+                            color::TEXT_MUTED
+                        } else {
+                            color::TEXT_PRIMARY
+                        },
                     )
                     .wrapping(Wrapping::WordOrGlyph),
                 ]
@@ -757,9 +824,31 @@ fn edit_list<'a>(
                 n + 1 < edit.rows.len(),
                 WalletMsg::EditDown(n),
             ),
+            // The archive control: it puts the account away, and on a row
+            // staged archived it reads "Unarchive" and puts it back. Any
+            // account can be archived, whatever it holds or however it
+            // stands: there is no refusal. Like the up and down controls, it
+            // stages while the page waits on the worker.
+            ui::button_with(
+                if staged.archived {
+                    "Unarchive"
+                } else {
+                    "Archive"
+                },
+                theme::Button::Secondary,
+                Size::Small,
+                Some(if staged.archived {
+                    Icon::ArchiveRestore
+                } else {
+                    Icon::Archive
+                }),
+                Some(WalletMsg::EditArchive(n).into()),
+            )
+            .into(),
         ])
         .spacing(sp::S8)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .wrap();
         list = list.push(
             row![container(body).width(Length::Fill), controls]
                 .spacing(sp::S12)
@@ -1974,7 +2063,8 @@ mod tests {
     }
 
     /// The model with the account list in edit mode, staged from the sample
-    /// store as the pencil leaves it: every account, no name typed yet.
+    /// store as the pencil leaves it: every account that carries a
+    /// derivation index, no name typed yet.
     fn with_edit(mut model: Model) -> Model {
         let wallet = model.wallet.as_ref().expect("the sample store");
         let draft = tawara_wallet_core::personalization::EditAccounts::open(
@@ -2112,5 +2202,206 @@ mod tests {
             "{:?}",
             past_the_edge(&model, PHONE.0, PHONE.1)
         );
+    }
+
+    /// The brightest red, green or blue byte in the region `at` of the window
+    /// `model` draws at `size`: the ink the text there is drawn in, as an
+    /// antialiased glyph never passes its own colour and the card behind it
+    /// is dark.
+    fn peak_ink(model: &Model, size: (u32, u32), at: Rectangle) -> u8 {
+        let shot = Driver::new(crate::screens::view(model), size).draw();
+        let stride = size.0 as usize * 4;
+        let mut peak = 0u8;
+        for y in (at.y as usize).min(size.1 as usize)..(at.y + at.height) as usize {
+            for x in (at.x as usize).min(size.0 as usize)..(at.x + at.width) as usize {
+                let i = y * stride + x * 4;
+                if i + 2 < shot.len() {
+                    peak = peak.max(shot[i]).max(shot[i + 1]).max(shot[i + 2]);
+                }
+            }
+        }
+        peak
+    }
+
+    #[test]
+    fn an_archived_account_that_holds_something_stands_dimmed_in_its_stored_place() {
+        let size = (1440u32, 1600u32);
+        let plain = window(1440.0);
+        let id = account_id(&plain, 0);
+        let called = name(&plain, id);
+        // Not archived: its name is drawn in the ink every row's name is.
+        let at = texts(crate::screens::view(&plain), (size.0 as f32, size.1 as f32))
+            .into_iter()
+            .find(|(text, _)| *text == called)
+            .map(|(_, at)| at)
+            .expect("the first account's name is drawn");
+        assert!(
+            peak_ink(&plain, size, at) >= 240,
+            "the row is drawn in its own ink"
+        );
+
+        // Archived, and holding funds: the row stands, dimmed, exactly where
+        // it was stored — above the account that follows it.
+        let mut set = window(1440.0);
+        if let Some(w) = &mut set.wallet {
+            w.accounts[0].archived = true;
+        }
+        let found = texts(crate::screens::view(&set), (size.0 as f32, size.1 as f32));
+        let at = found
+            .iter()
+            .find(|(text, _)| *text == called)
+            .map(|(_, at)| at)
+            .expect("the archived row still stands, in its place");
+        let peak = peak_ink(&set, size, *at);
+        assert!(peak <= 180, "the row is dimmed: its ink peaks at {peak}");
+        let next = name(&set, account_id(&set, 1));
+        let next_at = found
+            .iter()
+            .find(|(text, _)| *text == next)
+            .map(|(_, at)| at)
+            .expect("the next account's name is drawn");
+        assert!(at.y < next_at.y, "the row holds its stored position");
+    }
+
+    #[test]
+    fn an_archived_account_known_to_hold_nothing_is_drawn_nowhere_in_normal_operation() {
+        for mut model in [window(1440.0), phone()] {
+            let id = account_id(&model, 0);
+            let size = if model.phone() {
+                PHONE
+            } else {
+                (1440.0, 900.0)
+            };
+            // In sync at zero balance, and archived: gone from the list.
+            if let Some(w) = &mut model.wallet {
+                w.accounts[0].state = AccountState::InSync { balance: 0 };
+                w.accounts[0].archived = true;
+            }
+            let lines = drawn(&model, size);
+            assert!(
+                !lines.iter().any(|line| *line == destination(id)),
+                "{lines:?}"
+            );
+            // Awaiting its first balance, and archived: gone likewise.
+            if let Some(w) = &mut model.wallet {
+                w.accounts[0].state = AccountState::AwaitingBalance { position: Some(0) };
+            }
+            let lines = drawn(&model, size);
+            assert!(
+                !lines.iter().any(|line| *line == destination(id)),
+                "{lines:?}"
+            );
+            // The wallet's total keeps counting it: the chip says three.
+            assert!(lines.iter().any(|line| line == "3 accounts"), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn the_edit_list_stages_an_archive_control_on_every_row_and_dims_what_it_archives() {
+        // The second staged row archived: its control reads Unarchive, the
+        // other says Archive, and the list is still one list — no separate
+        // place for the archived one, which stands between its neighbours.
+        // (The sample's imported account carries no derivation index, so it
+        // is not staged and no row waits on it.)
+        let mut model = with_edit(window(1440.0));
+        let staged = if let Screen::Wallet(page) = &mut model.screen {
+            let rows = &mut page.edit.as_mut().expect("edit mode").rows;
+            rows[1].archived = true;
+            rows.len()
+        } else {
+            unreachable!("the wallet is shown")
+        };
+        let size = (1440u32, 1200u32);
+        let found = texts(crate::screens::view(&model), (size.0 as f32, size.1 as f32));
+        assert_eq!(
+            found.iter().filter(|(text, _)| text == "Archive").count(),
+            staged - 1,
+            "{found:?}"
+        );
+        assert!(found.iter().any(|(text, _)| text == "Unarchive"));
+        // The staged row is dimmed in its place: the second account's spend
+        // is outstanding, whose state word is drawn in the warning's ink
+        // while it stands unarchived, and in the muted one while it is
+        // staged archived.
+        let state_at = found
+            .iter()
+            .find(|(text, _)| text == "Spend outstanding")
+            .map(|(_, at)| *at)
+            .expect("the staged row's state is drawn");
+        assert!(
+            peak_ink(&model, size, state_at) <= 180,
+            "the staged row's state is dimmed"
+        );
+        let plain = with_edit(window(1440.0));
+        let unstaged = texts(crate::screens::view(&plain), (size.0 as f32, size.1 as f32));
+        let plain_at = unstaged
+            .iter()
+            .find(|(text, _)| text == "Spend outstanding")
+            .map(|(_, at)| *at)
+            .expect("the row's state is drawn");
+        assert!(
+            peak_ink(&plain, size, plain_at) >= 240,
+            "the unstaged row's state keeps its own ink"
+        );
+        // Every row keeps its outlined box, its up and its down, whatever its
+        // Every row keeps its outlined box, its up and its down, whatever its
+        // archive state.
+        for n in 0..staged {
+            assert!(
+                bounds_of(crate::screens::view(&model), size, &name_box_id(n)).is_some(),
+                "row {n}'s name box is drawn"
+            );
+        }
+        // The control stages: pressing the archived row's Unarchive asks to
+        // put it back.
+        let at = found
+            .iter()
+            .find(|(text, _)| *text == "Unarchive")
+            .map(|(_, at)| at)
+            .expect("the archived row's control is drawn");
+        let messages = press_at(&model, size, *at);
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::Wallet(WalletMsg::EditArchive(1))]
+            ),
+            "{messages:?}"
+        );
+
+        // A phone stages the same controls, and the list still fits it.
+        let mut on_phone = with_edit(phone());
+        if let Screen::Wallet(page) = &mut on_phone.screen {
+            page.edit.as_mut().expect("edit mode").rows[1].archived = true;
+        }
+        let drawn = drawn(&on_phone, PHONE);
+        assert_eq!(
+            drawn
+                .iter()
+                .filter(|line| line.as_str() == "Archive")
+                .count(),
+            staged - 1,
+            "{drawn:?}"
+        );
+        assert!(drawn.iter().any(|line| line == "Unarchive"));
+        assert!(
+            past_the_edge(&on_phone, PHONE.0, PHONE.1).is_empty(),
+            "{:?}",
+            past_the_edge(&on_phone, PHONE.0, PHONE.1)
+        );
+    }
+
+    #[test]
+    fn an_archived_accounts_card_keeps_receive_and_open_and_offers_no_send() {
+        // The send pickers leave a shelved account out, so its card offers no
+        // send from it either; Receive and Open stay, for funds may reach it,
+        // and looking at it is never acting on it.
+        let mut model = open_row(phone(), 0);
+        if let Some(w) = &mut model.wallet {
+            w.accounts[0].archived = true;
+        }
+        assert!(bounds_of(crate::screens::view(&model), TALL, &card_id(0, "send")).is_none());
+        assert!(!shows(&model, PHONE, "Send from it"));
+        assert!(shows(&model, PHONE, "Receive"));
+        assert!(shows(&model, PHONE, "Open account"));
     }
 }
