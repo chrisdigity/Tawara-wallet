@@ -133,8 +133,8 @@ version=$(awk '
   /^\[/ { in_package = ($0 == "[workspace.package]") }
   in_package && /^version[ \t]*=/ { split($0, parts, "\""); print parts[2]; exit }
 ' Cargo.toml)
-printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
-  || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z: '$version'"
+printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' >/dev/null \
+  || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z or X.Y.Z-something: '$version'"
 
 if $dev; then
   deb_version="${version}~dev"

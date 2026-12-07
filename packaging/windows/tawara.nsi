@@ -4,8 +4,10 @@
 ; as an optional define.
 ;
 ; Defines, all set by packaging/windows.sh:
-;   TAWARA_VERSION        the version people see, X.Y.Z (or X.Y.Z-dev)
-;   TAWARA_FILE_VERSION   the numeric version, X.Y.Z.0
+;   TAWARA_VERSION        the version people see, X.Y.Z, X.Y.Z-pre or
+;                         X.Y.Z-pre-dev
+;   TAWARA_FILE_VERSION   the numeric version without a pre-release part,
+;                         X.Y.Z.0
 ;   TAWARA_STAGE          the folder holding tawara-desktop.exe, LICENSE.md and
 ;                         THIRD-PARTY-NOTICES.txt
 ;   TAWARA_OUT            the installer file to write

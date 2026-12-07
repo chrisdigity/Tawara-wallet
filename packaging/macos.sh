@@ -135,8 +135,13 @@ version=$(awk '
   /^\[/ { in_package = ($0 == "[workspace.package]") }
   in_package && /^version[ \t]*=/ { split($0, parts, "\""); print parts[2]; exit }
 ' Cargo.toml)
-printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
-  || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z: '$version'"
+printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' >/dev/null \
+  || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z or X.Y.Z-something: '$version'"
+
+# The version the bundle carries: the version without a pre-release part,
+# because Apple's CFBundleShortVersionString is three dot-separated integers.
+# The pre-release part lives in the disk image's name only.
+numeric=${version%%-*}
 
 if [ -z "$build_number" ]; then
   if $dev; then
@@ -256,15 +261,15 @@ lipo -info "$exe"
 
 plist=$app/Contents/Info.plist
 cp "$root/packaging/macos/Info.plist" "$plist"
-plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+plutil -replace CFBundleShortVersionString -string "$numeric" "$plist"
 plutil -replace CFBundleVersion -string "$build_number" "$plist"
 plutil -replace LSMinimumSystemVersion -string "$min_os" "$plist"
 if [ -n "$icon" ]; then
   plutil -replace CFBundleIconFile -string AppIcon "$plist"
 fi
 plutil -lint "$plist" >/dev/null || die "Info.plist does not lint"
-[ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "$version" ] \
-  || die "Info.plist does not carry the version $version"
+[ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "$numeric" ] \
+  || die "Info.plist does not carry the version $numeric"
 [ "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "$build_number" ] \
   || die "Info.plist does not carry the build number $build_number"
 printf 'APPL????' > "$app/Contents/PkgInfo"

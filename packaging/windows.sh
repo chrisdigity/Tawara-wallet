@@ -347,8 +347,8 @@ version=$(awk '
   /^\[/ { in_package = ($0 == "[workspace.package]") }
   in_package && /^version[ \t]*=/ { split($0, parts, "\""); print parts[2]; exit }
 ' Cargo.toml)
-printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
-  || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z: '$version'"
+printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' >/dev/null \
+  || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z or X.Y.Z-something: '$version'"
 
 if $dev; then
   display_version="$version-dev"
@@ -357,10 +357,13 @@ else
   display_version=$version
   installer_name="Tawara-$version-x86_64-setup.exe"
 fi
-# The numeric version the installer and the executable carry. The desktop has no
-# build number, so the fourth field is 0.
-file_version="$version.0"
-rc_version="$(printf '%s' "$version" | tr '.' ','),0"
+# The numeric version the installer and the executable carry: the version
+# without a pre-release part, because a FILEVERSION is four comma-separated
+# numbers and has no place for one. The pre-release part stays in the names
+# people see. The desktop has no build number, so the fourth field is 0.
+numeric=${version%%-*}
+file_version="$numeric.0"
+rc_version="$(printf '%s' "$numeric" | tr '.' ','),0"
 
 case "$publisher" in
   *'"'*|*'$'*|*'`'*) die "TAWARA_WIN_PUBLISHER may not hold a double quote, a dollar sign or a backquote" ;;

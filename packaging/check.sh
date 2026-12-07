@@ -20,7 +20,10 @@
 #   windows      the folder with the installer (windows.sh)
 #
 # Each package must carry the version that [workspace.package] sets in
-# Cargo.toml. A development build's names carry "dev", as the scripts give them.
+# Cargo.toml, which may carry a pre-release part (X.Y.Z-something). A
+# development build's names carry "dev", as the scripts give them. The two
+# keys that must be numbers alone, the bundle's CFBundleShortVersionString
+# and the executable's FileVersion, carry X.Y.Z without the part.
 
 set -eu
 set -o pipefail
@@ -64,15 +67,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Sets version to the version [workspace.package] sets, which must be X.Y.Z.
+# Sets version to the version [workspace.package] sets, which is X.Y.Z or
+# X.Y.Z-something, and numeric to its X.Y.Z part.
 version=
+numeric=
 read_version() {
   version=$(awk '
     /^\[/ { in_package = ($0 == "[workspace.package]") }
     in_package && /^version[ \t]*=/ { split($0, parts, "\""); print parts[2]; exit }
   ' "$root/Cargo.toml") || die "cannot read the version in $root/Cargo.toml"
-  printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
-    || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z: '$version'"
+  printf '%s\n' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' >/dev/null \
+    || die "the version under [workspace.package] in Cargo.toml is not X.Y.Z or X.Y.Z-something: '$version'"
+  numeric=${version%%-*}
 }
 
 # Sets one to the single file in DIR whose name matches PATTERN. Dies when there
@@ -145,8 +151,8 @@ check_macos() {
   expect_plist "$plist" CFBundleExecutable tawara-desktop
   expect_plist "$plist" CFBundlePackageType APPL
   expect_plist "$plist" LSMinimumSystemVersion 11.0
-  expect_plist "$plist" CFBundleShortVersionString "$version"
-  ok "Info.plist names the identifier, the executable, the minimum 11.0 and version $version"
+  expect_plist "$plist" CFBundleShortVersionString "$numeric"
+  ok "Info.plist names the identifier, the executable, the minimum 11.0 and version $numeric"
 
   for notice in LICENSE.md THIRD-PARTY-NOTICES.txt; do
     cmp -s "$root/$notice" "$app/Contents/Resources/$notice" \
@@ -309,7 +315,7 @@ check_windows_exe() {
   product_name=$(windows_version_value "$win" ProductName) || die "PowerShell cannot read $exe"
   product_version=$(windows_version_value "$win" ProductVersion) || die "PowerShell cannot read $exe"
   description=$(windows_version_value "$win" FileDescription) || die "PowerShell cannot read $exe"
-  [ "$file_version" = "$version.0" ] || die "FileVersion is '$file_version', not $version.0"
+  [ "$file_version" = "$numeric.0" ] || die "FileVersion is '$file_version', not $numeric.0"
   [ "$product_name" = Tawara ] || die "ProductName is '$product_name', not Tawara"
   case "$product_version" in
     "$version"|"$version"-*) ;;

@@ -2,6 +2,11 @@
 
 The scripts that build Tawara's desktop packages, and what each one needs.
 
+The version is the one `[workspace.package]` sets in `Cargo.toml`. It may carry
+a pre-release part, as `X.Y.Z-rc1`. The packages' names carry the full version;
+the two places a system demands numbers alone, Windows' `FileVersion` and the
+bundle's `CFBundleShortVersionString`, take `X.Y.Z` without it.
+
 ## Layout
 
 | Path | What it is |
@@ -48,7 +53,8 @@ It runs these steps in order and stops at the first that fails:
    - `Contents/MacOS/tawara-desktop`, the universal binary;
    - `Contents/Info.plist` from the template: `CFBundleIdentifier` as the
      template sets it, `CFBundleShortVersionString` from the
-     `[workspace.package]` version in `Cargo.toml`, `CFBundleVersion` from the
+     `[workspace.package]` version in `Cargo.toml`, without a pre-release part
+     (Apple wants three integers), `CFBundleVersion` from the
      build number, `LSMinimumSystemVersion` 11.0, and `NSHighResolutionCapable`
      true;
    - `Contents/PkgInfo`;
@@ -179,8 +185,9 @@ It runs these steps in order and stops at the first that fails:
    `signtool.exe`: from `TAWARA_WINSDK_BIN`, or else from the newest
    `Windows Kits\10\bin\10.*\x64` under `Program Files (x86)` that holds both.
 3. The version resource: `rc.exe` compiles the icon, when `TAWARA_WIN_ICO` is
-   set, and the version information, with `FileVersion` `X.Y.Z.0` and
-   `ProductVersion` `X.Y.Z`. A `--dev` build without `rc.exe` has no resource.
+   set, and the version information, with `FileVersion` `X.Y.Z.0` (the version
+   without a pre-release part) and `ProductVersion`, the full version. A
+   `--dev` build without `rc.exe` has no resource.
 4. The build: `cargo build --release --locked -p tawara-desktop --target
    x86_64-pc-windows-msvc`, with `target.x86_64-pc-windows-msvc.rustflags=["-C",
    "target-feature=+crt-static"]` on the command line and the resource's link
@@ -266,6 +273,7 @@ for 30 days:
 
 A tag `vX.Y.Z` that matches the workspace version publishes the Windows,
 macOS and Linux packages as a GitHub release, with one `SHA256SUMS` for all of them.
+A version with a pre-release part (`vX.Y.Z-rc1`) is published as a pre-release.
 The release job signs `SHA256SUMS` with the Tawara release key, a secret of
 the `release` environment that only `v*` tags can use, after checking that it
 is the key in `packaging/tawara-release-key.asc` at the tagged commit. It
@@ -336,8 +344,9 @@ and changes nothing; it needs no key, certificate or network.
 - `bash packaging/check.sh windows-exe target/x86_64-pc-windows-msvc/release/tawara-desktop.exe`:
   the file is a Windows executable with an x86-64 machine type, names no Visual
   C++ runtime DLL (so the static runtime applied), and its version resource reads
-  `FileVersion` `X.Y.Z.0`, `ProductName` Tawara, `ProductVersion` `X.Y.Z` (or
-  `X.Y.Z-dev`) and `FileDescription` Tawara, read by PowerShell.
+  `FileVersion` `X.Y.Z.0`, `ProductName` Tawara, `ProductVersion` the full
+  version (`X.Y.Z`, `X.Y.Z-pre`, or either with `-dev`) and `FileDescription`
+  Tawara, read by PowerShell.
 - `bash packaging/check.sh windows target/package/windows`, once the installer is
   made: one installer, listed in `SHA256SUMS`, which checks.
 - `makensis` compiles `packaging/windows/tawara.nsi` with the defines the script
