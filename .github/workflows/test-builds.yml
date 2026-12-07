@@ -1,0 +1,311 @@
+# Tester builds of the desktop binary, dispatched by a person and labelled
+# with whatever version string they type. This is not the release pipeline and
+# shares no jobs with it:
+#
+#   - workflow_dispatch only. The person never tags anything; the workflow
+#     itself tags the GitHub pre-release tawara-<version> at the dispatched
+#     commit. The tag deliberately stays out of the v* namespace: a v* tag
+#     would trigger the packaging workflow's release job, which requires the
+#     strict X.Y.Z workspace version and the release environment's signing
+#     key, exactly what this workflow exists to bypass.
+#   - The binary only, one zip per host. No installer, .deb, AppImage, dmg or
+#     NSIS; no version resource, no icon, no signing. The build steps are the
+#     packaging scripts' cargo invocations, nothing more.
+#   - Before building, the workflow rewrites the [workspace.package] version
+#     in Cargo.toml to the version input, runner-side only: nothing is
+#     committed and the checked-in workspace version stays 0.1.0, so the
+#     binary's own metadata carries the pre-release label.
+#   - Never an official release: a pre-release, unsigned, whose notes say so
+#     and warn about Windows SmartScreen and macOS Gatekeeper.
+#
+# Run it from the Actions tab: "test-builds", "Run workflow", pick the branch
+# and type the version, for example 0.2.0-beta. Optionally give library_rev, a
+# 40-digit commit of the wallet library, to build against that commit instead
+# of the pinned one; the artifacts are then labelled upstream-<first 12 digits>
+# the way the packaging workflow labels its own.
+
+name: test-builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to label the builds with, such as 0.2.0-beta"
+        required: true
+      library_rev:
+        description: "Build against this library commit instead of the pinned one"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  # A group of its own, namespaced away from the packaging workflow's
+  # packages-* groups: a test build never cancels a packages run or a release.
+  group: test-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      library_rev: ${{ steps.plan.outputs.library_rev }}
+      label: ${{ steps.plan.outputs.label }}
+      built_rev: ${{ steps.plan.outputs.built_rev }}
+    steps:
+      - name: Validate the inputs and name the build
+        id: plan
+        env:
+          VERSION_INPUT: ${{ github.event.inputs.version }}
+          INPUT_REV: ${{ github.event.inputs.library_rev }}
+        run: |
+          set -eu
+          printf '%s' "$VERSION_INPUT" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+            || { echo "version '$VERSION_INPUT' is not X.Y.Z or X.Y.Z-suffix; it lands in file names and the release name" >&2; exit 1; }
+          rev=$INPUT_REV
+          if [ -n "$rev" ]; then
+            printf '%s' "$rev" | grep -qE '^[0-9a-f]{40}$' || { echo "library_rev must be a 40-digit commit id" >&2; exit 1; }
+            label="upstream-${rev:0:12}"
+          else
+            label="${GITHUB_SHA:0:12}"
+          fi
+          pinned=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/Cargo.toml" \
+            | grep -oE 'mcm-rust-cli-windows", rev = "[0-9a-f]{40}"' | grep -oE '[0-9a-f]{40}')
+          [ -n "$pinned" ] || { echo "Cargo.toml at $GITHUB_SHA names no pinned library commit" >&2; exit 1; }
+          built=$rev
+          [ -n "$built" ] || built=$pinned
+          echo "version=$VERSION_INPUT" >> "$GITHUB_OUTPUT"
+          echo "library_rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+          echo "built_rev=$built" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build, ${{ matrix.os }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-24.04
+            platform: linux
+            # The same digest pin as packaging/linux.sh, so the executable's
+            # glibc floor is ubuntu 22.04's 2.35, as it is for the releases.
+            container: "ubuntu:22.04@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956"
+          - os: macos-26
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    # An empty value (windows, macos) means the runner itself.
+    container: ${{ matrix.container }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      LIBRARY_REV: ${{ needs.plan.outputs.library_rev }}
+      TAWARA_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Tool packages, inside the container only
+        if: ${{ matrix.platform == 'linux' }}
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends ca-certificates curl git gcc libc6-dev zip
+
+      - name: Clone the commit under the user's profile
+        run: |
+          base=$HOME
+          if [ -n "${USERPROFILE:-}" ]; then base=$(cygpath -u "$USERPROFILE"); fi
+          git clone --quiet --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$base/tawara"
+          git -C "$base/tawara" fetch --quiet origin "$GITHUB_SHA"
+          git -C "$base/tawara" checkout --quiet --detach "$GITHUB_SHA"
+          echo "TAWARA=$base/tawara" >> "$GITHUB_ENV"
+
+      - name: Refuse CRLF line endings
+        run: |
+          cd "$TAWARA"
+          if git ls-files --eol | grep 'w/crlf'; then
+            echo "The files above were checked out with CRLF line endings." >&2
+            exit 1
+          fi
+
+      - name: rustup, inside the container only
+        if: ${{ matrix.platform == 'linux' }}
+        run: |
+          # The same rustup pin as packaging/linux/in-container.sh.
+          curl -fsSL -o /tmp/rustup-init \
+            "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init"
+          echo "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71  /tmp/rustup-init" | sha256sum -c -
+          chmod 0755 /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Toolchain
+        run: |
+          cd "$TAWARA"
+          rustup toolchain install --no-self-update
+          case "${{ matrix.platform }}" in
+            macos) rustup target add x86_64-apple-darwin aarch64-apple-darwin ;;
+            windows) rustup target add x86_64-pc-windows-msvc ;;
+          esac
+          echo "commit $(git rev-parse HEAD)"
+          rustc -vV
+
+      - name: Relabel the version, runner-side only
+        run: |
+          cd "$TAWARA"
+          # The one `version =` line in the workspace Cargo.toml is the
+          # [workspace.package] one. The rewrite is local to this runner:
+          # nothing is committed, the checked-in workspace version stays.
+          # Because it rewrites the versions Cargo.lock records, the build
+          # runs without --locked and cargo refreshes the lock runner-side.
+          [ "$(grep -c '^version = ' Cargo.toml)" = 1 ] || { echo "expected exactly one version line in Cargo.toml" >&2; exit 1; }
+          sed -i.bak "s|^version = \"[^\"]*\"|version = \"$TAWARA_VERSION\"|" Cargo.toml
+          rm Cargo.toml.bak
+          grep -q "^version = \"$TAWARA_VERSION\"" Cargo.toml
+          echo "the workspace version is $TAWARA_VERSION on this runner only"
+
+      - name: Use the library commit under test
+        if: ${{ env.LIBRARY_REV != '' }}
+        run: |
+          cd "$TAWARA"
+          sed -i.bak -E "s|(mcm-rust-cli-windows\", rev = \")[0-9a-f]{40}|\1$LIBRARY_REV|" Cargo.toml
+          rm Cargo.toml.bak
+          grep -q "rev = \"$LIBRARY_REV\"" Cargo.toml
+          cargo update -p mochimo-crypto
+          echo "built against library commit $LIBRARY_REV"
+
+      - name: Build the binary
+        run: |
+          cd "$TAWARA"
+          case "${{ matrix.platform }}" in
+            windows)
+              # The static C runtime windows.sh links, so the exe runs on a
+              # machine without the VC redist. No version resource, no icon.
+              cargo --config 'target.x86_64-pc-windows-msvc.rustflags=["-C", "target-feature=+crt-static"]' \
+                build --release -p tawara-desktop --target x86_64-pc-windows-msvc
+              ;;
+            linux)
+              cargo build --release -p tawara-desktop --target x86_64-unknown-linux-gnu
+              ;;
+            macos)
+              # The floor macos.sh builds for.
+              for target in aarch64-apple-darwin x86_64-apple-darwin; do
+                MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release -p tawara-desktop --target "$target"
+                vtool -show-build "target/$target/release/tawara-desktop" | grep -q 'minos 11.0' \
+                  || { echo "target $target does not say minos 11.0" >&2; exit 1; }
+              done
+              ;;
+          esac
+
+      - name: Check the glibc floor
+        if: ${{ matrix.platform == 'linux' }}
+        run: |
+          # The check in-container.sh runs: the executable may need no newer
+          # glibc than the container's 2.35.
+          cd "$TAWARA"
+          bin=target/x86_64-unknown-linux-gnu/release/tawara-desktop
+          versions=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV) || true
+          [ -n "$versions" ] || { echo "the executable names no GLIBC symbol version" >&2; exit 1; }
+          highest=$(printf '%s\n' "$versions" | sed 's/^GLIBC_//' | sort -V | tail -n 1)
+          top=$(printf '%s\n%s\n' "$highest" "2.35" | sort -V | tail -n 1)
+          echo "the executable needs GLIBC_$highest at most"
+          [ "$top" = "2.35" ] || { echo "the executable needs GLIBC_$highest, above the container's 2.35" >&2; exit 1; }
+
+      - name: Zip the binary
+        run: |
+          target="$TAWARA/target"
+          case "${{ matrix.platform }}" in
+            windows)
+              cd "$target/x86_64-pc-windows-msvc/release"
+              # Compress-Archive: Git Bash's GNU tar cannot write zip files.
+              powershell -NoProfile -Command "Compress-Archive -Path tawara-desktop.exe -DestinationPath 'tawara-desktop-$TAWARA_VERSION-windows-x64.zip' -Force"
+              ;;
+            linux)
+              cd "$target/x86_64-unknown-linux-gnu/release"
+              zip -q "tawara-desktop-$TAWARA_VERSION-linux-x64.zip" tawara-desktop
+              ;;
+            macos)
+              # The universal binary macos.sh makes with lipo.
+              mkdir -p "$target/universal"
+              lipo -create -output "$target/universal/tawara-desktop" \
+                "$target/aarch64-apple-darwin/release/tawara-desktop" \
+                "$target/x86_64-apple-darwin/release/tawara-desktop"
+              cd "$target/universal"
+              zip -q "tawara-desktop-$TAWARA_VERSION-macos.zip" tawara-desktop
+              ;;
+          esac
+
+      - name: Collect the zip
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cd "$TAWARA"
+          case "${{ matrix.platform }}" in
+            windows) cp "target/x86_64-pc-windows-msvc/release/tawara-desktop-$TAWARA_VERSION-windows-x64.zip" "$RUNNER_TEMP/out/" ;;
+            linux) cp "target/x86_64-unknown-linux-gnu/release/tawara-desktop-$TAWARA_VERSION-linux-x64.zip" "$RUNNER_TEMP/out/" ;;
+            macos) cp "target/universal/tawara-desktop-$TAWARA_VERSION-macos.zip" "$RUNNER_TEMP/out/" ;;
+          esac
+          ls -l "$RUNNER_TEMP/out"
+
+      - name: Keep the zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tawara-${{ matrix.platform }}-${{ needs.plan.outputs.label }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    # No environment: a tester build must publish from any fork, and there is
+    # no secret here to protect. Only this job may write.
+    permissions:
+      contents: write
+    env:
+      TAWARA_VERSION: ${{ needs.plan.outputs.version }}
+      BUILT_REV: ${{ needs.plan.outputs.built_rev }}
+    steps:
+      - name: Fetch the zips
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tawara-*-${{ needs.plan.outputs.label }}
+          path: ${{ runner.temp }}/in
+          merge-multiple: true
+
+      - name: Publish the test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # The tag stays out of the v* namespace on purpose: a v* tag would
+          # trigger the packaging workflow's release job, whose strict X.Y.Z
+          # check and signing environment this workflow exists to bypass.
+          mkdir "$RUNNER_TEMP/rel"
+          cd "$RUNNER_TEMP/in"
+          cp tawara-desktop-*.zip "$RUNNER_TEMP/rel/"
+          cd "$RUNNER_TEMP/rel"
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          Tawara $TAWARA_VERSION, an unsigned test build from commit $GITHUB_SHA, built against library commit $BUILT_REV.
+
+          - Windows: \`tawara-desktop-$TAWARA_VERSION-windows-x64.zip\`
+          - Linux, glibc 2.35 or later: \`tawara-desktop-$TAWARA_VERSION-linux-x64.zip\`
+          - macOS 11 or later, Apple silicon and Intel: \`tawara-desktop-$TAWARA_VERSION-macos.zip\`
+
+          This is not an official release. Nothing here is signed, and the checksums carry no GPG signature. The Windows and macOS binaries are not code-signed, so Windows SmartScreen and macOS Gatekeeper will warn on first start: on Windows choose "More info", then "Run anyway"; on macOS Control-click Tawara and choose "Open", or allow it in System Settings, Privacy & Security.
+
+          Check the downloads against the checksums:
+
+              sha256sum --ignore-missing -c SHA256SUMS
+
+          Tawara is maintained, owned and published by Adequate Systems HK Limited. Contact: support@adequatelimited.com
+          NOTES
+          gh release create "tawara-$TAWARA_VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Tawara $TAWARA_VERSION (test build)" \
+            --notes-file "$RUNNER_TEMP/notes.md" ./*
