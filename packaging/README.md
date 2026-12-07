@@ -3,7 +3,7 @@
 The scripts that build Tawara's desktop packages, and what each one needs.
 
 The version is the one `[workspace.package]` sets in `Cargo.toml`. It may carry
-a pre-release part, as `X.Y.Z-rc1`. The packages' names carry the full version;
+a pre-release part, as `X.Y.Z-beta`. The packages' names carry the full version;
 the two places a system demands numbers alone, Windows' `FileVersion` and the
 bundle's `CFBundleShortVersionString`, take `X.Y.Z` without it.
 
@@ -273,7 +273,7 @@ for 30 days:
 
 A tag `vX.Y.Z` that matches the workspace version publishes the Windows,
 macOS and Linux packages as a GitHub release, with one `SHA256SUMS` for all of them.
-A version with a pre-release part (`vX.Y.Z-rc1`) is published as a pre-release.
+A version with a pre-release part (`vX.Y.Z-beta`) is published as a pre-release.
 The release job signs `SHA256SUMS` with the Tawara release key, a secret of
 the `release` environment that only `v*` tags can use, after checking that it
 is the key in `packaging/tawara-release-key.asc` at the tagged commit. It

@@ -3058,7 +3058,7 @@ dependencies = [
 
 [[package]]
 name = "tawara-app"
-version = "0.1.0"
+version = "0.2.0-beta"
 dependencies = [
  "chrono",
  "iced",
@@ -3071,14 +3071,14 @@ dependencies = [
 
 [[package]]
 name = "tawara-desktop"
-version = "0.1.0"
+version = "0.2.0-beta"
 dependencies = [
  "tawara-app",
 ]
 
 [[package]]
 name = "tawara-wallet-core"
-version = "0.1.0"
+version = "0.2.0-beta"
 dependencies = [
  "getrandom 0.2.17",
  "mochimo-crypto",

@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE - Tawara accounts edit mode (keystore v5)</title>
+<!-- PROTOTYPE, throwaway: answers one feel question for the keystore-v5
+     personalization design. Not production; lives next to dashboard.rs only
+     so the context is obvious. Delete or capture to a throwaway branch. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Montserrat:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg-app:#1D2A2E; --bg-surface:#172124; --bg-raised:#24353A;
+  --accent-soft:#173B33; --accent-border:#1F5A49; --on-accent-soft:#CFEFE2;
+  --warn-soft:#3D3520; --warn-surface:#2A2A1F; --warn-border:#5A4A22; --on-warn-soft:#F2E3BF;
+  --border-subtle:#2A3A3F; --border-control:#2E4045; --border-strong:#3A4D52;
+  --text:#fff; --text-2:#B4C2C5; --text-muted:#8FA0A4; --on-accent:#1D2A2E;
+  --accent:#15DC96; --accent-hover:#5FF0BC; --warning:#F5B841;
+  --fb:'Poppins',system-ui,sans-serif; --fd:'Montserrat','Poppins',sans-serif; --fm:'IBM Plex Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#121B1E;color:var(--text);font:400 14px/1.5 var(--fb)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+h1,h2,h3,p{margin:0}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic.lg{width:20px;height:20px}
+
+/* ---- demo chrome (not part of the design under test) ---- */
+.chrome{max-width:1320px;margin:0 auto;padding:20px 24px 0}
+.proto-tag{display:inline-block;font:700 11px var(--fd);letter-spacing:.08em;color:#121B1E;background:var(--warning);border-radius:6px;padding:3px 8px}
+.chrome h1{font:700 17px var(--fd);margin:10px 0 6px}
+.question{max-width:1000px;color:var(--text-2);font-size:13px}
+.question strong{color:var(--text)}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 4px}
+.controls .lab{font:400 11px var(--fb);color:var(--text-muted);margin-right:-2px}
+.seg{display:inline-flex;background:var(--bg-surface);border:1px solid var(--border-control);border-radius:12px;overflow:hidden}
+.seg button{height:32px;padding:0 14px;font:500 12px var(--fb);color:var(--text-2)}
+.seg button.on{background:var(--bg-raised);color:var(--text)}
+.tog{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:1px solid var(--border-control);border-radius:12px;font:500 12px var(--fb);color:var(--text-2)}
+.tog .pill{width:26px;height:14px;border-radius:999px;background:var(--border-control);position:relative;transition:background .15s}
+.tog .pill::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--text-muted);transition:left .15s}
+.tog.on .pill{background:var(--accent-border)}
+.tog.on .pill::after{left:14px;background:var(--accent)}
+.tog.on{color:var(--text)}
+
+/* ---- stage / device frames ---- */
+.stage{display:flex;justify-content:center;padding:18px 24px 26px}
+.frame{background:var(--bg-app);border:1px solid var(--border-subtle);border-radius:16px;overflow:hidden;box-shadow:0 10px 44px rgba(0,0,0,.45)}
+.frame.desktop{width:1300px;min-width:1040px}
+.frame.stacked{width:1000px;max-width:100%}
+.frame.phone{width:390px;max-width:100%}
+.shell-d{display:flex;min-height:730px}
+.side{width:232px;flex:none;background:var(--bg-surface);border-right:1px solid var(--border-subtle);padding:28px 16px;display:flex;flex-direction:column;gap:32px}
+.wordmark{font:700 22px var(--fd);padding:0 10px}
+.navitem{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border-radius:10px;width:100%;text-align:left;font:500 14px var(--fb);color:var(--text-2)}
+.navitem.on{color:var(--accent);background:var(--accent-soft);font:600 14px var(--fb)}
+.navitem.off{color:var(--text-muted)}
+.netpanel{margin-top:auto;background:var(--bg-app);border:1px solid var(--border-subtle);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.shell-c{display:flex;flex-direction:column;min-height:730px}
+.topbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--bg-surface)}
+.topbar .wordmark{font-size:20px;padding:0;flex:1}
+.tabbar{height:56px;flex:none;display:flex;background:var(--bg-surface);border-top:1px solid var(--border-subtle)}
+.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:500 11px var(--fb);color:var(--text-2)}
+.tabbar button.on{color:var(--accent);font:600 11px var(--fb)}
+.tabbar button.off{color:var(--text-muted)}
+.page{flex:1;padding:16px}
+.shell-d .page{padding:32px 40px 48px}
+.page-inner{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+.shell-c .page-inner{gap:16px}
+
+/* ---- shared pieces ---- */
+.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.phead .titles{flex:1;min-width:220px}
+.ptitle{font:700 26px/1.219 var(--fd);text-transform:uppercase}
+.psub{font:400 13px/1.5 var(--fb);color:var(--text-muted);margin-top:2px}
+.card{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:20px;padding:24px}
+.shell-c .card{border-radius:20px;padding:16px}
+.card>.cardhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.card>.cardhead .spacer{flex:1}
+.seclab{font:600 18px/1.2 var(--fd);color:var(--text-muted);text-transform:uppercase}
+.seclab.std{font:600 12px/1.2 var(--fd)}
+.divider{height:1px;background:var(--border-subtle)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 14px;border-radius:12px;border:1px solid transparent;font:500 13px var(--fb);color:var(--text);white-space:nowrap}
+.btn.small{font-size:12px}
+.btn.primary{background:var(--accent);color:var(--on-accent);font:700 14px var(--fd)}
+.btn.primary:hover{background:var(--accent-hover)}
+.btn.tonal{background:var(--bg-raised)}
+.btn.secondary{border-color:var(--border-control)}
+.btn.secondary:hover{border-color:var(--border-strong)}
+.btn.ghost{color:var(--text-muted);height:36px;padding:0 8px}
+.btn.bare{height:auto;padding:0;border-radius:4px}
+.btn.warn{background:var(--warn-soft);color:var(--warning);font-size:12px}
+.btn.header{height:44px;padding:0 20px}
+.btn:disabled{color:var(--text-muted);cursor:default;opacity:.6}
+.btn:disabled:hover{background:none;border-color:var(--border-control)}
+.btn.primary:disabled{background:var(--border-control);color:var(--text-muted);opacity:1}
+.dot{width:6px;height:6px;border-radius:50%;flex:none}
+.status{display:inline-flex;align-items:center;gap:6px;font:400 13px var(--fb);white-space:nowrap}
+.chip{font:500 11px/1 var(--fb);color:var(--text-2);background:var(--bg-raised);border-radius:999px;padding:4px 8px;flex:none}
+.field{background:var(--bg-app);border:1px solid var(--border-control);border-radius:12px;padding:10px 14px;font:400 15px var(--fb);color:var(--text);width:100%}
+.field.sm{padding:9px 12px;font-size:13px}
+.field::placeholder{color:#757575}
+.field:focus{outline:none;border-color:var(--accent)}
+.callout{border-radius:20px;padding:16px 20px;display:flex;gap:12px;align-items:flex-start;font:400 13px/1.5 var(--fb)}
+.callout.accent{background:var(--accent-soft);border:1px solid var(--accent-border);color:var(--on-accent-soft)}
+.callout.warning{background:var(--warn-surface);border:1px solid var(--warn-border);color:var(--on-warn-soft)}
+.callout .ic{margin-top:2px}
+.helper{font:400 12px/1.5 var(--fb);color:var(--text-muted)}
+
+/* ---- tables ---- */
+.trow{display:grid;gap:12px;align-items:center;padding:14px 0}
+.trow.h{padding:10px 0;font:500 12px var(--fb);color:var(--text-muted)}
+.g-normal{grid-template-columns:4fr 9fr 4fr 4fr 88px}
+.g-edit{grid-template-columns:4fr 9fr 4fr 232px}
+.g-arch{grid-template-columns:4fr 9fr 4fr 4fr 88px}
+.g-arch-edit{grid-template-columns:4fr 9fr 4fr 232px}
+.g-arch.h5,.g-normal.h5{grid-template-columns:4fr 9fr 4fr 4fr 88px}
+.tname{display:flex;align-items:center;gap:8px;min-width:0}
+.tname .nm{font:500 13px var(--fb);color:var(--text);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tname input{min-width:0}
+.amt{font:600 13px/1.219 var(--fd);text-align:right;overflow-wrap:anywhere}
+.dest{font:400 13px/1.3 var(--fm);color:var(--text-2);overflow-wrap:anywhere}
+.dest.small{font-size:12px}
+.destwrap{position:relative;display:inline-flex;max-width:100%;min-width:0}
+.copyicon{position:absolute;top:-10px;right:-30px;opacity:0;transition:opacity .15s;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;background:var(--bg-raised);border:1px solid var(--border-control);color:var(--text-2);cursor:pointer;z-index:2}
+.destwrap:hover .copyicon,.destwrap:has(.copyicon:focus-visible) .copyicon{opacity:1}
+.copyicon:hover{color:var(--text);border-color:var(--border-strong)}
+.copyicon .ic{width:13px;height:13px}
+.veil{position:relative}
+.veil::after{content:"";position:absolute;inset:0 -24px;background:linear-gradient(to bottom,transparent,rgba(143,160,164,.10) 50%,transparent);pointer-events:none}
+body.no-shade .veil::after{display:none}
+.shell-c .veil::after{inset:0 -16px}
+.archived-suffix{font:400 11px var(--fb);color:var(--text-muted)}
+.acts{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.namebox-wrap{display:flex;align-items:center;gap:8px;min-width:0}
+
+/* ---- phone rows ---- */
+.prow{padding:12px 0}
+.prow .line1{display:flex;align-items:center;gap:12px}
+.prow .line1 .nm{flex:1;min-width:0;font:500 13px var(--fb);color:var(--text);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .line1 .amt2{font:600 13px var(--fd);overflow-wrap:anywhere;text-align:right}
+.prow .line2{display:flex;align-items:center;gap:6px;margin-top:6px}
+.pcard{background:var(--bg-app);border:1px solid var(--border-subtle);border-radius:16px;padding:16px;margin:0 -16px;display:flex;flex-direction:column;gap:12px}
+.pcard .kv{display:flex;align-items:center;gap:6px;font:400 13px var(--fb)}
+.pcard .kv .k{color:var(--text-2);flex:1}
+.pacts{display:flex;flex-wrap:wrap;gap:8px}
+
+/* ---- stacked items ---- */
+.sitem{padding:12px 0;display:flex;flex-direction:column;gap:8px}
+.sitem .l1{display:flex;align-items:center;gap:12px}
+.sitem .l1 .nm{flex:1;min-width:0;font:500 13px var(--fb);color:var(--text);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sitem .l3{display:flex;align-items:center;gap:12px}
+.sitem .l3 .amt{flex:1;text-align:left}
+
+/* ---- hero ---- */
+.hero .big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.hero .figure{font:700 52px/1.219 var(--fd)}
+.hero .unit{font:700 18px var(--fd);color:var(--text-2)}
+.hero .note{margin-top:6px}
+.stats{display:flex;gap:12px;margin-top:16px;flex-wrap:wrap}
+.tile{background:var(--bg-app);border:1px solid var(--border-subtle);border-radius:16px;padding:12px 16px;min-width:150px}
+.tile .k{font:400 12px var(--fb);color:var(--text-muted)}
+.tile .v{font:700 20px var(--fd);margin-top:2px}
+
+/* ---- lower panels ---- */
+.lower{max-width:1320px;margin:0 auto;padding:0 24px 60px;display:grid;grid-template-columns:340px 1fr;gap:20px;align-items:start}
+.panel{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:20px;padding:20px}
+.panel h2{font:700 14px var(--fd);margin-bottom:12px}
+.kvline{display:grid;grid-template-columns:150px 1fr;gap:8px;padding:5px 0;font:400 12px/1.5 var(--fb);border-bottom:1px solid rgba(42,58,63,.5)}
+.kvline .k{color:var(--text-muted)}
+.kvline .v{color:var(--text);overflow-wrap:anywhere}
+.kvline .v .mut{color:var(--text-muted)}
+.kvline .v.changed{color:var(--accent)}
+.walktabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.walktabs button{height:32px;padding:0 12px;border:1px solid var(--border-control);border-radius:12px;font:500 12px var(--fb);color:var(--text-2)}
+.walktabs button.on{background:var(--accent-soft);border-color:var(--accent-border);color:var(--on-accent-soft)}
+.walkdesc{font:400 13px/1.5 var(--fb);color:var(--text-2);margin-bottom:14px}
+.walkdesc .watch{color:var(--on-accent-soft);background:var(--accent-soft);border-radius:6px;padding:1px 6px}
+.steps{display:flex;flex-direction:column;gap:8px}
+.stepbtn{display:flex;align-items:center;gap:10px;text-align:left;border:1px solid var(--border-control);border-radius:12px;padding:10px 14px;font:500 13px var(--fb);color:var(--text-2)}
+.stepbtn:hover{border-color:var(--border-strong);color:var(--text)}
+.stepbtn.next{border-color:var(--accent-border);background:var(--accent-soft);color:var(--on-accent-soft)}
+.stepbtn.done{opacity:.55}
+.stepbtn .n{flex:none;width:22px;height:22px;border-radius:50%;background:var(--bg-raised);display:flex;align-items:center;justify-content:center;font:600 11px var(--fd)}
+.stepbtn.next .n{background:var(--accent);color:var(--on-accent)}
+.walknote{margin-top:14px;font:400 12px/1.6 var(--fb);color:var(--text-muted)}
+.walknote b{color:var(--text-2)}
+@media (max-width:1100px){.lower{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="chrome">
+  <span class="proto-tag">PROTOTYPE - THROWAWAY</span>
+  <h1>Accounts personalization: edit mode, archive group, index chips, add-account preview</h1>
+  <p class="question">The question this demo answers: <strong>does the settled keystore-v5 design feel right</strong> &mdash; edit mode on all three layouts, the archive group's movement and visibility rules, the add-account preview section, index chips (with their off switch), and the unarchive re-entry position rule? Every control in the mock works; the model panel below shows the state after each action, and the walkthrough tabs drive the awkward cases. Nothing persists; nothing here is production code.</p>
+  <div class="controls">
+    <span class="lab">Layout</span>
+    <span class="seg" id="seg-layout">
+      <button data-l="desktop">Desktop table</button>
+      <button data-l="stacked">Stacked 1000</button>
+      <button data-l="phone">Phone 390</button>
+    </span>
+    <button class="tog on" id="tog-chips"><span>Index chips (app setting)</span><span class="pill"></span></button>
+    <button class="tog" id="tog-fail"><span>Simulate failed save</span><span class="pill"></span></button>
+    <button class="tog on" id="tog-shade"><span>Archived row shading</span><span class="pill"></span></button>
+    <button class="tog" id="btn-quirk"><span>Seed the unarchive quirk</span></button>
+    <button class="tog" id="btn-fresh"><span>Seed: fresh wallet (nothing received)</span></button>
+    <button class="tog" id="btn-reset"><span>Reset</span></button>
+  </div>
+</header>
+<main id="stage" class="stage"></main>
+<section class="lower">
+  <div class="panel">
+    <h2>Model state</h2>
+    <div id="state-panel"></div>
+  </div>
+  <div class="panel">
+    <h2>Guided walkthroughs</h2>
+    <div class="walktabs" id="walk-tabs"></div>
+    <div id="walk-body"></div>
+  </div>
+</section>
+<script>
+"use strict";
+// ===========================================================================
+// Pure model (the liftable part): (state, action) => state. No DOM in here.
+// Vocabulary: Account, Derivation index, Display order, Account name,
+// Archived account, Archive section, Awaiting balance, Index chip, Edit mode.
+// ===========================================================================
+
+// Synthetic destinations (Base58-shaped). Demo data only.
+const SEED_ACCOUNTS = [
+  { index: 0, address: "3nF9xQmT4vWkNzPcE7bRd1hYfLsA", balanceNano: 12480537214906, state: "sync",    archived: false },
+  { index: 1, address: "5Hq7kVd2XwZm9bRtJc4pLgNfYa8u", balanceNano: 3200000000,     state: "sync",    archived: false },
+  { index: 2, address: "8sKd3WvN7qRmTj2xFh6cBpZa9Le4", balanceNano: 500000000000,   state: "sync",    archived: true  },
+  { index: 3, address: "6tYw9cPb4nXfKd8sVg3mQhRjZ7aE", balanceNano: 87500000000,    state: "outstanding", archived: false },
+  { index: 4, address: "4aRn7dGx2kWm9sTfVb6cHqJpL3yN", balanceNano: 0,              state: "new",     archived: false },
+];
+
+function initialState() {
+  return {
+    screen: { name: "dashboard" },          // dashboard | add-account | account{i}
+    layout: "desktop",                      // demo chrome, not app state
+    chips: false,                           // index chips: deferred - default off, toggle kept to compare
+    shade: false,                           // archived-row gradient: under judgment - default off, toggle kept
+    simulateFail: false,                    // demo chrome: arm a failed save
+    accounts: SEED_ACCOUNTS.map(a => ({ ...a })),
+    order: null,                            // saved custom display order of ACTIVE accounts; null = derivation index order
+    names: {},                              // saved custom names; "" or absent = default
+    edit: null,                             // open edit session (the staged draft)
+    nextIndex: 5,                           // next derivation index the add-account page previews
+    lastAction: "Wallet opened.",
+    changed: "",                            // which state-panel line last moved
+  };
+}
+
+// ---- selectors ------------------------------------------------------------
+
+const byIndex = (s, i) => s.accounts.find(a => a.index === i);
+const defaultName = i => "Account #" + i;
+// The account name: custom when set, default otherwise. Empty restores default.
+const displayName = (s, i) => (s.names[i] || "").trim() || defaultName(i);
+
+// Display order of the ACTIVE accounts: the saved custom order when one
+// exists, else derivation index order.
+function displayOrder(s, order) {
+  const list = order !== undefined ? order : s.order;
+  if (list) return [...list];
+  return s.accounts.filter(a => !a.archived).map(a => a.index).sort((x, y) => x - y);
+}
+
+// The archive section's rows. Outside edit mode only an archived account with
+// a confirmed positive balance shows ("Checking..." and unknown count as
+// hidden); inside edit mode every archived account shows (staged flags).
+// Always derivation index order.
+function archiveRows(s, inEdit, order) {
+  return s.accounts
+    .filter(a => (inEdit && s.edit ? s.edit.archived[a.index] : a.archived))
+    .filter(a => inEdit || (a.state === "sync" && a.balanceNano > 0))
+    .sort((x, y) => x.index - y.index)
+    .map(a => a.index);
+}
+
+// The wallet total counts archived funds too: archiving never removes them.
+const totalNano = s => s.accounts.reduce((t, a) => t + a.balanceNano, 0);
+const activeCount = s => s.accounts.filter(a => !a.archived).length;
+const archivedCount = s => s.accounts.filter(a => a.archived).length;
+// The next derivation index: indices are never reused, so it is one past the highest seen.
+const nextDerivation = s => Math.max(s.nextIndex, ...s.accounts.map(a => a.index + 1), 0);
+
+// MCM formatting: grouped, no low-order zeros (nano = 1e9 MCM).
+function fmtMcm(nano) {
+  const neg = nano < 0 ? "-" : "";
+  let n = BigInt(Math.abs(nano)).toString().padStart(10, "0");
+  const int = n.slice(0, -9).replace(/^0+(?=\d)/, "");
+  let frac = n.slice(-9).replace(/0+$/, "");
+  const grp = w => w.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return neg + grp(int || "0") + (frac ? "." + frac : "");
+}
+const fmtUnit = nano => fmtMcm(nano) + " MCM";
+
+// ---- the unarchive re-entry rule (positional, settled) ---------------------
+// Insert into the display list at list position min(derivation index, current
+// list length); append when the derivation index >= list length. When no
+// custom order exists, no list is written and normal index sorting places the
+// account. Multiple unarchives apply sequentially, each against the list as
+// it then stands. Quirk: [4,0,1,3] + unarchive #2 -> [4,0,2,1,3].
+function unarchiveInsert(orderOrNull, index) {
+  if (!orderOrNull) return null;              // no custom order: write nothing
+  const list = [...orderOrNull];
+  const at = Math.min(index, list.length);
+  list.splice(at, 0, index);
+  return list;
+}
+
+// ---- edit draft -------------------------------------------------------------
+// Entering edit mode stages a copy; every edit acts on the draft. Done saves
+// it atomically; Cancel discards it.
+function enterEdit(s) {
+  return { ...s, edit: {
+    order: s.order ? [...s.order] : null,
+    names: { ...s.names },
+    archived: Object.fromEntries(s.accounts.map(a => [a.index, a.archived])),
+    error: null,
+  }, lastAction: "Edit mode opened: changes stage locally until Done.", changed: "edit" };
+}
+
+function draftOrder(s) {
+  if (s.edit.order) return [...s.edit.order];
+  // No custom order staged: index order over the accounts that are active in
+  // the DRAFT, so an account unarchived this session is placed at once.
+  return s.accounts.filter(a => !s.edit.archived[a.index]).map(a => a.index).sort((x, y) => x - y);
+}
+function draftArchived(s, i) { return s.edit.archived[i]; }
+function draftName(s, i) { return (s.edit.names[i] || "").trim() || defaultName(i); }
+const draftDirty = s =>
+  JSON.stringify([s.edit.order, s.edit.names, s.edit.archived]) !==
+  JSON.stringify([s.order, s.names, Object.fromEntries(s.accounts.map(a => [a.index, a.archived]))]);
+
+// Swapping materializes a custom order when none exists: one swap writes a
+// display order, even if it is swapped straight back.
+function draftSwap(s, i, dir) {
+  const list = draftOrder(s);
+  const at = list.indexOf(i), to = at + dir;
+  if (at < 0 || to < 0 || to >= list.length) return s;
+  [list[at], list[to]] = [list[to], list[at]];
+  return { ...s, edit: { ...s.edit, order: list },
+    lastAction: "Moved " + draftName(s, i) + " " + (dir < 0 ? "up" : "down") + " (staged)." +
+      (s.edit.order === null ? " A custom display order was written." : ""), changed: "order" };
+}
+
+// Archiving removes the account from the display list when one exists; it
+// never deletes anything.
+function draftArchive(s, i) {
+  const order = s.edit.order ? s.edit.order.filter(x => x !== i) : null;
+  return { ...s, edit: { ...s.edit, order, archived: { ...s.edit.archived, [i]: true } },
+    lastAction: "Archived " + draftName(s, i) + " (staged): it leaves the main table, its funds stay in the total.", changed: "archived" };
+}
+
+// Unarchiving re-enters by the positional rule.
+function draftUnarchive(s, i) {
+  const order = unarchiveInsert(s.edit.order, i);
+  const said = order ? " It re-enters at position " + Math.min(i, order.length - 1) + " of [" + order.join(",") + "]."
+                     : " No custom order exists, so no list is written: index order places it.";
+  return { ...s, edit: { ...s.edit, order, archived: { ...s.edit.archived, [i]: false } },
+    lastAction: "Unarchived " + defaultName(i) + " (staged)." + said, changed: "order" };
+}
+
+function draftRename(s, i, text) {
+  return { ...s, edit: { ...s.edit, names: { ...s.edit.names, [i]: text } },
+    lastAction: (text.trim() ? "Renamed " + defaultName(i) + " to \u201C" + text.trim() + "\u201D (staged)."
+                             : "Cleared the name: " + defaultName(i) + " restores the default (staged)."), changed: "names" };
+}
+
+function editDone(s) {
+  if (s.simulateFail) {
+    return { ...s, edit: { ...s.edit, error: "The keystore refused the save. Edit mode stays open and your changes are intact; you can retry Done or Cancel." },
+      lastAction: "Done failed (simulated): edit mode stays open, staged edits intact.", changed: "edit" };
+  }
+  const accounts = s.accounts.map(a => ({ ...a, archived: s.edit.archived[a.index] }));
+  const savedNames = Object.fromEntries(Object.entries(s.edit.names).filter(([, v]) => v.trim() !== ""));
+  return { ...s, accounts, order: s.edit.order, names: savedNames, edit: null,
+    lastAction: "Done: one atomic save. " + (s.edit.order ? "Display order [" + s.edit.order.join(",") + "] saved." : "No custom order was written."), changed: "saved" };
+}
+
+const editCancel = s => ({ ...s, edit: null, lastAction: "Cancel: the staged edits were discarded.", changed: "edit" });
+
+// ---- navigation + add account ---------------------------------------------
+
+function addConfirm(s) {
+  const index = nextDerivation(s);
+  const accounts = [...s.accounts, { index, address: synthAddress(index), balanceNano: 0, state: "new", archived: false }];
+  // A new account joins an existing custom display order at the end (highest
+  // index); with no custom order, index order already places it last.
+  const order = s.order ? [...s.order, index] : null;
+  return { ...s, accounts, order, nextIndex: index + 1, screen: { name: "dashboard" },
+    lastAction: "Account #" + index + " created: awaiting balance (New Account, 0 MCM, Receive only)." + (order ? " It joined the custom order at the end." : ""), changed: "accounts" };
+}
+
+function synthAddress(i) {
+  const abc = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let h = 0; for (const c of String(i) + "tawara") h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  let out = ""; for (let k = 0; k < 28; k++) { h = (h * 1103515245 + 12345) >>> 0; out += abc[h % abc.length]; }
+  return out;
+}
+
+// ---- the reducer -----------------------------------------------------------
+
+function dispatch(s, a) {
+  switch (a.type) {
+    case "layout":      return { ...s, layout: a.layout };
+    case "chips":       return { ...s, chips: !s.chips, lastAction: "Index chips " + (!s.chips ? "on" : "off") + " (app setting).", changed: "chips" };
+    case "shade":       return { ...s, shade: !s.shade, lastAction: "Archived row shading " + (!s.shade ? "on" : "off") + " (prototype control, to judge the gradient).", changed: "shade" };
+    case "fail":        return { ...s, simulateFail: !s.simulateFail, lastAction: "Simulate failed save " + (!s.simulateFail ? "armed" : "disarmed") + ".", changed: "" };
+    case "openEdit":    return s.edit ? s : enterEdit(s);
+    case "rename":      return draftRename(s, a.index, a.text);
+    case "swap":        return draftSwap(s, a.index, a.dir);
+    case "archive":     return draftArchive(s, a.index);
+    case "unarchive":   return draftUnarchive(s, a.index);
+    case "cancel":      return editCancel(s);
+    case "done":        return editDone(s);
+    case "nav":         return { ...s, screen: a.screen, lastAction: a.note || "Navigated.", changed: "" };
+    case "addConfirm":  return addConfirm(s);
+    case "seedQuirk":   return seedQuirk(s);
+    case "seedFresh":   return seedFresh(s);
+    case "reset":       return initialState();
+    default:            return s;
+  }
+}
+
+// The walkthrough seed: custom display order [4,0,1,3] with funded #2
+// archived, so the unarchive rule can be exercised exactly as settled.
+function seedQuirk(s) {
+  const base = initialState();
+  base.order = [4, 0, 1, 3];
+  base.accounts = base.accounts.map(a => a.index === 2 ? { ...a, archived: true } : a);
+  return { ...base, layout: s.layout, chips: s.chips, shade: s.shade, simulateFail: s.simulateFail,
+    lastAction: "Seeded: display order [4,0,1,3], account #2 archived (funded).", changed: "order" };
+}
+
+// A wallet that has never received anything: every account is awaiting its
+// first balance, so the balance card says so instead of showing a figure.
+function seedFresh(s) {
+  const base = initialState();
+  base.accounts = base.accounts.slice(0, 3).map(a => ({ ...a, balanceNano: 0, state: "new", archived: false }));
+  return { ...base, layout: s.layout, chips: s.chips, shade: s.shade, simulateFail: s.simulateFail,
+    lastAction: "Seeded: a fresh wallet - every account is awaiting balance, nothing received yet.", changed: "" };
+}
+
+// The wallet has nothing received while every account is still awaiting its
+// first balance. Mirrors Total::NothingReceived.
+const nothingReceived = s => s.accounts.every(a => a.state === "new");
+
+// ===========================================================================
+// Rendering (the throwaway shell). Re-renders the mock after every action.
+// ===========================================================================
+
+const $stage = document.getElementById("stage");
+let S = initialState();
+let currentWalk = null;
+
+const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const ICONS = {
+  plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',
+  pencil:'<path d="M21.17 6.83a2.82 2.82 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>',
+  up:'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  down:'<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  archive:'<rect width="18" height="4" x="3" y="3" rx="1"/><path d="M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7"/><path d="M10 12h4"/>',
+  restore:'<rect width="18" height="4" x="3" y="3" rx="1"/><path d="M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/>',
+  copy:'<rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  refresh:'<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 21H3v-5"/>',
+  receive:'<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
+  send:'<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+  back:'<path d="m15 18-6-6 6-6"/>',
+  warn:'<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',
+  shield:'<path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1 1 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  lock:'<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  wallet:'<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>',
+  layers:'<path d="m12 2 8.5 4.8L12 11.5 3.5 6.8 12 2Z"/><path d="m3.5 12 8.5 4.7 8.5-4.7"/><path d="m3.5 17 8.5 4.7L20.5 17"/>',
+  activity:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  cube:'<path d="M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  sliders:'<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/>',
+};
+const icon = (n, cls) => '<svg class="ic' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24">' + ICONS[n] + "</svg>";
+
+const status = a => a.state === "new" ? ["New Account", "var(--text-2)"]
+  : a.state === "sync" ? ["Address confirmed", "var(--accent)"]
+  : a.state === "outstanding" ? ["Spend outstanding", "var(--warning)"]
+  : ["Not yet confirmed", "var(--text-muted)"];
+
+const btn = (label, variant, act, opt) => {
+  const o = opt || {};
+  const action = o.act || act || "";
+  return '<button class="btn ' + variant + (o.cls ? " " + o.cls : "") + '"' +
+    (o.disabled ? " disabled" : "") + (action ? ' data-act="' + esc(action) + '"' : "") +
+    (o.copy ? ' data-copy="' + esc(o.copy) + '"' : "") + ">" +
+    (o.icon ? icon(o.icon) : "") + (label ? "<span>" + esc(label) + "</span>" : "") + "</button>";
+};
+
+const chipEl = (s, i) => s.chips ? '<span class="chip">#' + i + "</span>" : "";
+
+const destCell = (s, a, small) => {
+  const cls = "dest" + (small ? " small" : "");
+  return '<span class="destwrap"><span class="' + cls + '">' + esc(a.address) + '</span>' +
+    '<button class="copyicon" data-copy="' + esc(a.address) + '" title="Copy destination" aria-label="Copy destination">' + icon("copy") + '</button></span>';
+};
+
+// ---- the accounts card, all three layouts ---------------------------------
+
+function accountsCard(s) {
+  const edit = !!s.edit;
+  const head =
+    '<div class="cardhead"><span class="seclab std">Accounts</span><span class="spacer"></span>' +
+    (edit
+      ? btn("Cancel", "secondary small", "{\"type\":\"cancel\"}") + btn("Done", "primary small", "{\"type\":\"done\"}")
+      : btn("Add account", "tonal small", "{\"name\":\"add-account\"}", { icon: "plus" }) +
+        btn("Edit", "secondary small", "{\"type\":\"openEdit\"}", { icon: "pencil" })) +
+    "</div>";
+
+  const main = edit ? editList(s) : viewList(s);
+  const arch = archiveBlock(s, edit);
+  const err = s.edit && s.edit.error
+    ? '<div class="callout warning" style="margin-top:12px">' + icon("warn") + "<div><b>The save failed.</b> " + esc(s.edit.error) + "</div></div>"
+    : "";
+  return '<div class="card">' + head + main + arch + err + "</div>";
+}
+
+// ---- read view (not edit mode) --------------------------------------------
+
+function viewList(s) {
+  const order = displayOrder(s);
+  if (s.layout === "desktop") {
+    const head = '<div class="trow h g-normal"><span>Account</span><span>Destination</span><span style="text-align:right">Balance (MCM)</span><span>Status</span><span></span></div><div class="divider"></div>';
+    const rows = order.map(i => {
+      const a = byIndex(s, i), [word, ink] = status(a);
+      const needsReview = a.state !== "sync" && a.state !== "new";
+      return '<div class="trow g-normal">' +
+        '<span class="tname">' + chipEl(s, i) + '<button class="btn bare tname" data-act=\'open:{"index":' + i + '}\'><span class="nm">' + esc(displayName(s, i)) + '</span></button></span>' +
+        "<span>" + destCell(s, a) + "</span>" +
+        '<span class="amt">' + fmtMcm(a.balanceNano) + "</span>" +
+        '<span class="status"><span class="dot" style="background:' + ink + '"></span><span style="color:' + ink + '">' + word + "</span></span>" +
+        '<span style="text-align:right">' + (needsReview ? btn("Review", a.state === "outstanding" ? "warn small" : "secondary small", 'open:{"index":' + i + "}") : "") + "</span>" +
+        "</div>" + '<div class="divider"></div>';
+    }).join("");
+    return head + rows;
+  }
+  // phone + stacked: one item per account
+  const rows = order.map(i => {
+    const a = byIndex(s, i), [word, ink] = status(a);
+    const expanded = s.screen.name === "row" && s.screen.index === i;
+    const body = s.layout === "stacked"
+      ? '<div class="sitem" data-act=\'open:{"index":' + i + '}\'>'
+        + '<div class="l1">' + chipEl(s, i) + '<span class="nm">' + esc(displayName(s, i)) + "</span>"
+        + '<span class="status"><span class="dot" style="background:' + ink + '"></span><span style="color:' + ink + '">' + word + "</span></span></div>"
+        + "<div>" + destCell(s, a, true) + "</div>"
+        + '<div class="l3"><span class="amt">' + fmtMcm(a.balanceNano) + '</span><span class="spacer" style="flex:1"></span>'
+        + (a.state === "sync" || a.state === "new" ? "" : btn("Review", a.state === "outstanding" ? "warn small" : "secondary small", 'open:{"index":' + i + "}")) + "</div></div>"
+      : '<div class="prow" data-act=\'expand:{"index":' + i + "}\'>" +
+        '<div class="line1">' + chipEl(s, i) + '<span class="nm">' + esc(displayName(s, i)) + "</span>" + '<span class="amt2">' + fmtMcm(a.balanceNano) + "</span></div>" +
+        (a.state !== "sync" ? '<div class="line2"><span class="dot" style="background:' + ink + '"></span><span class="status" style="color:' + ink + '">' + word + "</span></div>" : "") +
+        "</div>" +
+        (expanded ? phoneCard(s, a) : "");
+    return body + '<div class="divider"></div>';
+  }).join("");
+  return rows;
+}
+
+function phoneCard(s, a) {
+  const [word, ink] = status(a);
+  const acts =
+    (a.state === "sync" ? btn("Send from it", "primary small", null, { disabled: true }) : "") +
+    btn("Receive", "secondary small", null, { disabled: true }) +
+    btn("Open account", "secondary small", 'open:{"index":' + a.index + "}");
+  return '<div class="pcard" data-stop="1">' +
+    '<span class="seclab">Destination</span><div>' + destCell(s, a) + "</div>" +
+    '<div class="kv"><span class="k">State</span><span class="dot" style="background:' + ink + '"></span><span class="status" style="color:' + ink + '">' + word + "</span></div>" +
+    '<div class="pacts">' + acts + "</div></div>";
+}
+
+// ---- edit list (all three layouts) ----------------------------------------
+
+function editList(s) {
+  const order = draftOrder(s);
+  if (s.layout === "desktop") {
+    const head = '<div class="trow h g-edit"><span>Account</span><span>Destination</span><span style="text-align:right">Balance (MCM)</span><span style="text-align:right">Actions</span></div><div class="divider"></div>';
+    const rows = order.map((i, n) => {
+      const a = byIndex(s, i);
+      return '<div class="trow g-edit">' +
+        '<span class="namebox-wrap">' + chipEl(s, i) + '<input class="field sm" value="' + esc(s.edit.names[i] || "") + '" placeholder="' + esc(defaultName(i)) + '" data-name="' + i + '"></span>' +
+        "<span>" + '<span class="dest">' + esc(a.address) + "</span>" + "</span>" +
+        '<span class="amt">' + fmtMcm(a.balanceNano) + "</span>" +
+        '<span class="acts">' + btn("Archive", "secondary small", 'archive:{"index":' + i + "}", { icon: "archive" }) +
+          moveBtns(s, n, order.length) + "</span></div>" + '<div class="divider"></div>';
+    }).join("");
+    return head + rows;
+  }
+  // phone + stacked share the stacked edit row
+  const rows = order.map((i, n) => {
+    const a = byIndex(s, i);
+    return '<div class="prow">' +
+      '<div style="display:flex;flex-direction:column;gap:6px;flex:1;min-width:0">' +
+        '<span class="namebox-wrap">' + chipEl(s, i) + '<input class="field sm" value="' + esc(s.edit.names[i] || "") + '" placeholder="' + esc(defaultName(i)) + '" data-name="' + i + '"></span>' +
+        '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span class="dest small" style="flex:1;min-width:120px">' + esc(a.address) + '</span><span class="amt">' + fmtMcm(a.balanceNano) + "</span></div>" +
+      "</div>" +
+      '<div class="acts" style="justify-content:flex-start;margin-top:8px">' + btn("Archive", "secondary small", 'archive:{"index":' + i + "}", { icon: "archive" }) + moveBtns(s, n, order.length) + "</div>" +
+      "</div>" + '<div class="divider"></div>';
+  }).join("");
+  return rows;
+}
+
+const moveBtns = (s, n, len) => {
+  const order = draftOrder(s);
+  return btn("", "secondary small", 'swap:{"index":' + order[n] + ',"dir":-1}', { icon: "up", disabled: n === 0 }) +
+         btn("", "secondary small", 'swap:{"index":' + order[n] + ',"dir":1}', { icon: "down", disabled: n === len - 1 });
+};
+
+// ---- the archive block (same card, below the main table) ------------------
+
+function archiveBlock(s, edit) {
+  const rows = archiveRows(s, edit);
+  // Nothing to show - no archived accounts, or outside edit mode none with a
+  // confirmed positive balance - and the whole section stays hidden.
+  if (!rows.length) return "";
+  const title = '<div class="divider" style="margin:14px 0 10px"></div>' +
+    '<div class="cardhead"><span class="seclab std">Archived</span></div>';
+  if (s.layout === "desktop") {
+    const head = edit
+      ? '<div class="trow h g-arch-edit"><span>Account</span><span>Destination</span><span style="text-align:right">Balance (MCM)</span><span style="text-align:right">Actions</span></div><div class="divider"></div>'
+      : '<div class="trow h g-arch"><span>Account</span><span>Destination</span><span style="text-align:right">Balance (MCM)</span><span>Status</span><span></span></div><div class="divider"></div>';
+    const body = rows.map(i => {
+      const a = byIndex(s, i), [word, ink] = status(a);
+      return '<div class="trow veil ' + (edit ? "g-arch-edit" : "g-arch") + '">' +
+        (edit
+          ? '<span class="namebox-wrap">' + chipEl(s, i) + '<input class="field sm" value="' + esc(s.edit.names[i] || "") + '" placeholder="' + esc(defaultName(i)) + '" data-name="' + i + '"></span>'
+          : '<span class="tname">' + chipEl(s, i) + '<button class="btn bare tname" data-act=\'open:{"index":' + i + '}\'><span class="nm">' + esc(displayName(s, i)) + "</span></button></span>") +
+        "<span>" + (edit ? '<span class="dest">' + esc(a.address) + "</span>" : destCell(s, a)) + "</span>" +
+        '<span class="amt">' + fmtMcm(a.balanceNano) + "</span>" +
+        (edit
+          ? '<span class="acts">' + btn("Unarchive", "secondary small", 'unarchive:{"index":' + i + "}", { icon: "restore" }) + "</span>"
+          : '<span class="status"><span class="dot" style="background:' + ink + '"></span><span style="color:' + ink + '">' + word + "</span></span>" +
+            '<span class="acts"></span>') +
+        "</div>" + '<div class="divider"></div>';
+    }).join("");
+    return title + head + body;
+  }
+  const body = rows.map(i => {
+    const a = byIndex(s, i), [word, ink] = status(a);
+    return '<div class="prow veil">' +
+      (edit
+        ? '<div style="display:flex;flex-direction:column;gap:6px">' +
+            '<span class="namebox-wrap">' + chipEl(s, i) + '<input class="field sm" value="' + esc(s.edit.names[i] || "") + '" placeholder="' + esc(defaultName(i)) + '" data-name="' + i + '"></span>' +
+            '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span class="dest small" style="flex:1;min-width:120px">' + esc(a.address) + '</span><span class="amt">' + fmtMcm(a.balanceNano) + "</span></div>" +
+            '<div class="acts" style="justify-content:flex-start">' + btn("Unarchive", "secondary small", 'unarchive:{"index":' + i + "}", { icon: "restore" }) + "</div></div>"
+        : '<div class="line1" data-act=\'open:{"index":' + i + '}\'>' + chipEl(s, i) + '<span class="nm" style="cursor:pointer">' + esc(displayName(s, i)) + "</span>" + '<span class="amt2">' + fmtMcm(a.balanceNano) + "</span></div>" +
+          '<div class="line2"><span class="dot" style="background:' + ink + '"></span><span class="status" style="color:' + ink + '">' + word + "</span></div>") +
+      "</div>" + '<div class="divider"></div>';
+  }).join("");
+  return title + body;
+}
+
+// ---- hero + page shells ---------------------------------------------------
+
+function heroCard(s) {
+  // Nothing received yet: no figure, the card says what waiting means, as the
+  // wallet does today. Otherwise the total, archived funds included.
+  const figure = nothingReceived(s)
+    ? '<p class="helper note">Once you\'ve received coins into your account we\'ll be able to see the balance here.</p>'
+    : '<div class="big" style="margin-top:8px"><span class="figure">' + fmtMcm(totalNano(s)) + '</span><span class="unit">MCM</span></div>';
+  return '<div class="card hero"><span class="seclab">Total balance</span>' + figure +
+    '<div class="stats"><div class="tile"><div class="k">Accounts</div><div class="v">' + activeCount(s) + "</div></div>" +
+    '<div class="tile"><div class="k">Archived</div><div class="v">' + archivedCount(s) + "</div></div></div></div>";
+}
+
+function pageFrame(s, title, subtitle, actions, body) {
+  const back = s.screen.name !== "dashboard" ? btn("Back", "secondary small", '{"name":"dashboard"}', { icon: "back" }) : "";
+  const head = '<div class="phead"><div class="titles"><div class="ptitle">' + esc(title) + '</div><div class="psub">' + esc(subtitle) + "</div></div>" + back + actions + "</div>";
+  return '<div class="page-inner">' + head + body + "</div>";
+}
+
+const NAV = [["wallet","Wallet"],["send","Send"],["receive","Receive"],["layers","Stake"],["activity","Activity"],["cube","Explorer"],["sliders","Settings"]];
+
+function shell(s, inner) {
+  if (s.layout === "desktop") {
+    const nav = NAV.map((n, i) => '<button class="navitem ' + (i === 0 ? "on" : "off") + '">' + icon(n[0], "lg") + "<span>" + n[1] + "</span></button>").join("");
+    return '<div class="frame desktop"><div class="shell-d"><div class="side"><div class="wordmark">TAWARA</div><div style="display:flex;flex-direction:column;gap:4px">' + nav + "</div>" +
+      '<div class="netpanel"><span class="seclab">Network</span>' +
+      '<div style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:var(--accent);width:8px;height:8px"></span><span class="dest small" style="color:var(--text)">1,234,567</span></div>' +
+      '<div style="display:flex;align-items:center;gap:6px"><span class="helper" style="flex:1">api.mochimo.org</span>' + btn("Lock", "secondary small", null, { icon: "lock" }) + "</div></div></div>" +
+      '<div class="page">' + inner + "</div></div></div>";
+  }
+  const tabs = NAV.map((n, i) => '<button class="' + (i === 0 ? "on" : "off") + '">' + icon(n[0], "lg") + "<span>" + n[1] + "</span></button>").join("");
+  return '<div class="frame ' + s.layout + '"><div class="shell-c">' +
+    '<div class="topbar"><div class="wordmark">TAWARA</div>' +
+    '<span class="chip" style="display:inline-flex;align-items:center;gap:6px;height:36px;border-radius:12px"><span class="dot" style="background:var(--accent);width:8px;height:8px"></span><span class="dest small" style="color:var(--text)">1,234,567</span></span>' +
+    btn("Lock", "secondary small", null, { icon: "lock" }) + "</div>" +
+    '<div class="page">' + inner + "</div>" +
+    '<div class="tabbar">' + tabs + "</div></div></div>";
+}
+
+// ---- add-account screen ---------------------------------------------------
+
+function addAccountPage(s) {
+  const index = nextDerivation(s);
+  const preview =
+    '<div class="card"><div class="cardhead"><span class="seclab">Add the next account</span></div>' +
+    '<p class="helper" style="max-width:760px">This creates account <b>#' + index + "</b> from your keystore's seed at the destination below. It is permanent: <b>an account cannot be removed once it exists</b>. You can only archive it, and it keeps its derivation index forever.</p>" +
+    '<div class="stats" style="margin-top:14px">' +
+      '<div class="tile" style="min-width:220px"><div class="k">Next derivation index</div><div class="v">#' + index + "</div></div>" +
+      '<div class="tile" style="flex:1;min-width:260px"><div class="k">Destination for account #' + index + '</div><div style="display:flex;align-items:center;gap:8px;margin-top:4px"><span class="dest">' + esc(synthAddress(index)) + '</span>' + btn("Copy", "secondary small", null, { copy: synthAddress(index), icon: "copy" }) + "</div></div>" +
+    "</div>" +
+    '<div class="callout warning" style="margin-top:14px">' + icon("warn") + "<div><b>Accounts cannot be removed.</b> Pay this destination only when you want the account to exist. To recover an account the chain already holds, use Account discovery below instead.</div></div>" +
+    '<div style="margin-top:16px">' + btn("Add account #" + index, "primary", "{\"type\":\"addConfirm\"}") + "</div></div>";
+  const discovery =
+    '<div class="card"><div class="cardhead"><span class="seclab">Account discovery</span></div>' +
+    '<p class="helper" style="max-width:760px">Recovery tooling: every account this keystore derives from its seed has a place on the chain once it is paid. Discovery asks the API about the first ones, one request each, and writes nothing; an account the chain holds can then be added.</p>' +
+    '<div style="display:flex;gap:12px;align-items:center;margin-top:14px;flex-wrap:wrap">' +
+      '<span class="helper">Derived accounts 0 to</span><input class="field sm" style="width:90px" value="20">' +
+      btn("Discover accounts", "primary", null, { icon: "search" }) + "</div>" +
+    '<p class="helper" style="margin-top:10px">Up to 20: a request to the API each.</p></div>';
+  return pageFrame(s, "Add an account", "Find the accounts this keystore's seed derives, and add the ones the chain holds.", "", preview + discovery);
+}
+
+// ---- account page (read-only posture for archived) ------------------------
+
+function accountPage(s, i) {
+  const a = byIndex(s, i);
+  const archived = s.edit ? s.edit.archived[i] : a.archived;
+  const [word, ink] = status(a);
+  const archNote = archived
+    ? '<div class="callout accent">' + icon("archive") + "<div><b>This account is archived.</b> It is out of the accounts table and out of every transactional operation: Send, Settle, Re-sign and Submit are hidden. Unarchive it in Edit mode to bring it back.</div></div>"
+    : "";
+  const actions = (archived || a.state === "new")
+    ? btn("Receive", "secondary", null)
+    : btn("Send from it", "primary", null) + btn("Receive", "secondary", null);
+  const body =
+    '<div class="card"><div class="cardhead"><span class="seclab">Destination</span></div>' +
+    '<div><span class="destwrap"><span class="dest" style="font-size:15px;color:var(--text)">' + esc(a.address) + '</span>' +
+    '<button class="copyicon" data-copy="' + esc(a.address) + '" title="Copy destination" aria-label="Copy destination" style="top:-12px">' + icon("copy") + '</button></span></div>' +
+    '<div class="divider" style="margin:14px 0"></div>' +
+    '<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center">' +
+      '<div><div class="helper">Balance</div><div class="amt" style="text-align:left;font-size:20px">' + fmtMcm(a.balanceNano) + " MCM</div></div>" +
+      '<div><div class="helper">Status</div><div class="status" style="margin-top:4px"><span class="dot" style="background:' + ink + '"></span><span style="color:' + ink + '">' + word + "</span></div></div>" +
+      '<div><div class="helper">Derivation index</div><div style="margin-top:4px">' + chipEl(s, i) + "</div></div>" +
+    "</div>" +
+    (archNote ? '<div style="margin-top:14px">' + archNote + "</div>" : "") +
+    '<div class="pacts" style="margin-top:16px">' + actions + "</div></div>";
+  return pageFrame(s, displayName(s, i), "Account #" + i, "", body);
+}
+
+// ---- dashboard ------------------------------------------------------------
+
+function dashboardPage(s) {
+  const notice = nothingReceived(s)
+    ? '<div class="callout accent">' + icon("shield") + "<div><b>Your wallet has not yet received any coins.</b> Share an account's destination, or use Receive, to be paid.</div></div>"
+    : "";
+  return pageFrame(s, "Wallet", "Keystore unlocked - auto-locks after 15 minutes",
+    btn("Refresh", "secondary", null, { icon: "refresh" }) + btn("Receive", "secondary", null, { icon: "receive" }) + btn("Send", "primary", null, { icon: "send" }),
+    notice + heroCard(s) + accountsCard(s));
+}
+
+// ---- root render ----------------------------------------------------------
+
+function render() {
+  const s = S;
+  const inner = s.screen.name === "add-account" ? addAccountPage(s)
+    : s.screen.name === "account" ? accountPage(s, s.screen.index)
+    : dashboardPage(s);
+  $stage.innerHTML = shell(s, inner);
+  document.getElementById("seg-layout").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.l === s.layout));
+  document.getElementById("tog-chips").classList.toggle("on", s.chips);
+  document.getElementById("tog-fail").classList.toggle("on", s.simulateFail);
+  document.getElementById("tog-shade").classList.toggle("on", s.shade);
+  document.body.classList.toggle("no-shade", !s.shade);
+  renderStatePanel(s);
+  renderWalks(s);
+  const focus = pendingFocus != null ? $stage.querySelector('input[data-name="' + pendingFocus + '"]') : null;
+  if (focus) focus.focus();
+  pendingFocus = null;
+}
+let pendingFocus = null;
+
+// ---- state panel ----------------------------------------------------------
+
+function renderStatePanel(s) {
+  const line = (k, v, changed) => '<div class="kvline"><span class="k">' + k + '</span><span class="v' + (changed && s.changed === changed ? " changed" : "") + '">' + v + "</span></div>";
+  const e = s.edit;
+  let staged = "closed";
+  if (e) {
+    const dirtyNames = JSON.stringify(e.names) !== JSON.stringify(Object.fromEntries(Object.entries(s.names).filter(([, v]) => v.trim())));
+    const dirtyOrder = JSON.stringify(e.order) !== JSON.stringify(s.order);
+    const dirtyArch = JSON.stringify(e.archived) !== JSON.stringify(Object.fromEntries(s.accounts.map(a => [a.index, a.archived])));
+    const bits = [];
+    if (dirtyOrder) bits.push(e.order === null ? "order back to index order" : "order [" + e.order.join(", ") + "]");
+    if (dirtyNames) bits.push("names");
+    if (dirtyArch) bits.push("archive flags");
+    staged = "open" + (bits.length ? " - staged: " + bits.join(", ") : " - no changes yet");
+  }
+  const names = Object.entries(s.names).filter(([, v]) => v.trim());
+  document.getElementById("state-panel").innerHTML =
+    line("Screen", s.screen.name === "account" ? "Account page #" + s.screen.index : s.screen.name === "add-account" ? "Add an account" : "Dashboard (wallet)", "") +
+    line("Edit mode", esc(staged), "edit") +
+    line("Display order (saved)", s.order ? "[" + s.order.join(", ") + "]" : '<span class="mut">none - derivation index order</span>', "order") +
+    line("Custom names (saved)", names.length ? names.map(([k, v]) => "#" + k + ": \u201C" + esc(v) + "\u201D").join(", ") : '<span class="mut">none</span>', "names") +
+    line("Archived (saved)", "[" + s.accounts.filter(a => a.archived).map(a => a.index).join(", ") + "]", "archived") +
+    line("Archive section", archiveRows(s, false).length ? "visible - #" + archiveRows(s, false).join(", #") + " (confirmed positive balance)" : '<span class="mut">hidden - no archived account with a confirmed positive balance</span>', "") +
+    line("Index chips", s.chips ? "on" : "off", "chips") +
+    line("Archived shading", s.shade ? "on (gradient)" : "off - plain rows", "shade") +
+    line("Simulate failed save", s.simulateFail ? "armed" : "disarmed", "") +
+    line("Wallet total", fmtMcm(totalNano(s)) + " MCM (archived included)", "") +
+    line("Last action", esc(s.lastAction), "");
+}
+
+// ---- walkthroughs ---------------------------------------------------------
+
+const WALKS = [
+  { id: "rename", title: "1 - Rename, reorder, save", seed: null,
+    desc: 'The happy path. Enter edit mode, rename #1, clear the name to restore the default, move a row, then Done. <span class="watch">Watch: the saved display order in the model panel appears only after Done.</span>',
+    steps: [
+      { label: "Enter edit mode", act: { type: "openEdit" } },
+      { label: 'Rename #1 to "Savings"', act: { type: "rename", index: 1, text: "Savings" } },
+      { label: 'Clear #1\'s name (restores "Account #1")', act: { type: "rename", index: 1, text: "" } },
+      { label: 'Rename #1 to "Savings" again', act: { type: "rename", index: 1, text: "Savings" } },
+      { label: "Move #1 up (swap with #0)", act: { type: "swap", index: 1, dir: -1 } },
+      { label: "Done - one atomic save", act: { type: "done" } },
+    ] },
+  { id: "cancel", title: "2 - Cancel discards", seed: null,
+    desc: "Stage a rename and a move, then Cancel. <span class=\"watch\">Watch: the saved model is untouched - the draft was thrown away.</span>",
+    steps: [
+      { label: "Enter edit mode", act: { type: "openEdit" } },
+      { label: 'Rename #0 to "Main"', act: { type: "rename", index: 0, text: "Main" } },
+      { label: "Move #3 up", act: { type: "swap", index: 3, dir: -1 } },
+      { label: "Cancel", act: { type: "cancel" } },
+    ] },
+  { id: "archive", title: "3 - Archive and the archive group", seed: null,
+    desc: 'Archive a funded account and a New Account, then leave edit mode. <span class="watch">Watch: outside edit mode the archive section shows only the account with a confirmed positive balance; the New Account stays hidden until edit mode opens again. The wallet total keeps both balances.</span>',
+    steps: [
+      { label: "Enter edit mode", act: { type: "openEdit" } },
+      { label: "Archive #1 (funded, 3.2 MCM)", act: { type: "archive", index: 1 } },
+      { label: "Archive #4 (New Account, 0 MCM)", act: { type: "archive", index: 4 } },
+      { label: "Done", act: { type: "done" } },
+      { label: "Re-enter edit mode (both now visible)", act: { type: "openEdit" } },
+    ] },
+  { id: "quirk", title: "4 - The unarchive re-entry rule", seed: "quirk",
+    desc: 'Seeded state: display order [4,0,1,3] with funded #2 archived. Unarchive #2: it inserts at position min(2, 4) = 2, giving [4,0,2,1,3] - not at the front, not at its sorted place. Then archive and unarchive #3 in the same session: <span class="watch">each unarchive is computed against the list as it then stands.</span>',
+    steps: [
+      { label: "Enter edit mode", act: { type: "openEdit" } },
+      { label: "Unarchive #2 -> [4,0,2,1,3]", act: { type: "unarchive", index: 2 } },
+      { label: "Done", act: { type: "done" } },
+      { label: "Enter edit mode again", act: { type: "openEdit" } },
+      { label: "Archive #3 (it leaves [4,0,2,1])", act: { type: "archive", index: 3 } },
+      { label: "Unarchive #3 -> re-enters at min(3,4) = position 3: [4,0,2,3,1]", act: { type: "unarchive", index: 3 } },
+    ] },
+  { id: "add", title: "5 - Add the next account", seed: null,
+    desc: 'The add-account page: the preview section sits above Account discovery. <span class="watch">Watch: confirming returns to the accounts table where #5 waits as a New Account - 0 MCM, Receive as its only action.</span>',
+    steps: [
+      { label: "Open Add account (top right of the card)", act: { type: "nav", screen: { name: "add-account" }, note: "Opened Add an account." } },
+      { label: "Confirm - create account #5", act: { type: "addConfirm" } },
+    ] },
+  { id: "chips", title: "6 - Index chips (deferred)", seed: null,
+    desc: 'Chips default OFF - the leaning is to defer or drop them. Turn them on here to judge both ways: the `#<index>` pill moves in front of every account name, in both tables and inside edit mode. <span class="watch">Compare on, then off, before deciding.</span>',
+    steps: [
+      { label: "Turn chips on (control above the mock)", act: { type: "chips" } },
+      { label: "Enter edit mode (chips render there too)", act: { type: "openEdit" } },
+      { label: "Turn chips back off", act: { type: "chips" } },
+    ] },
+  { id: "fail", title: "7 - Failed save", seed: null,
+    desc: 'Arm "Simulate failed save" (control above the mock), then press Done. <span class="watch">Watch: edit mode stays open, the staged edits are intact, an error is shown; disarm and press Done to save for real.</span>',
+    steps: [
+      { label: "Arm the failed save", act: { type: "fail" } },
+      { label: "Enter edit mode", act: { type: "openEdit" } },
+      { label: 'Rename #0 to "Main"', act: { type: "rename", index: 0, text: "Main" } },
+      { label: "Done - it fails", act: { type: "done" } },
+      { label: "Disarm the failed save", act: { type: "fail" } },
+      { label: "Done again - it saves", act: { type: "done" } },
+    ] },
+];
+
+function renderWalks(s) {
+  const tabs = document.getElementById("walk-tabs");
+  if (!currentWalk) currentWalk = WALKS[0].id;
+  tabs.innerHTML = WALKS.map(w => '<button class="' + (w.id === currentWalk ? "on" : "") + '" data-walk="' + w.id + '">' + w.title + "</button>").join("");
+  const w = WALKS.find(x => x.id === currentWalk);
+  const done = walkProgress[w.id] || 0;
+  document.getElementById("walk-body").innerHTML =
+    '<p class="walkdesc">' + w.desc + "</p>" +
+    '<div class="steps">' + w.steps.map((st, i) =>
+      '<button class="stepbtn ' + (i < done ? "done" : i === done ? "next" : "") + '" data-step="' + i + '">' +
+      '<span class="n">' + (i < done ? "\u2713" : i + 1) + "</span><span>" + esc(st.label) + "</span></button>").join("") + "</div>" +
+    '<p class="walknote">Click a step to run the scenario from its seeded start up to and including that step. Free play in the mock works at any time. <b>Also try:</b> outside edit mode, open an archived account from the archive section - it shows the read-only page (Send, Settle, Re-sign and Submit hidden; whether Receive stays is an open question for the spec).</p>';
+}
+const walkProgress = {};
+
+function runWalkTo(w, stepIndex) {
+  let st = w.seed === "quirk" ? seedQuirk(initialState()) : initialState();
+  st.layout = S.layout; st.chips = S.chips; st.shade = S.shade; st.simulateFail = S.simulateFail;
+  for (let i = 0; i <= stepIndex; i++) st = dispatch(st, w.steps[i].act);
+  S = st;
+  walkProgress[w.id] = stepIndex + 1;
+  render();
+}
+
+// ---- wiring ---------------------------------------------------------------
+
+document.getElementById("seg-layout").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S = dispatch(S, { type: "layout", layout: b.dataset.l }); render();
+});
+document.getElementById("tog-chips").addEventListener("click", () => { S = dispatch(S, { type: "chips" }); render(); });
+document.getElementById("tog-fail").addEventListener("click", () => { S = dispatch(S, { type: "fail" }); render(); });
+document.getElementById("tog-shade").addEventListener("click", () => { S = dispatch(S, { type: "shade" }); render(); });
+document.getElementById("btn-quirk").addEventListener("click", () => { S = dispatch(S, { type: "seedQuirk" }); render(); });
+document.getElementById("btn-fresh").addEventListener("click", () => { S = dispatch(S, { type: "seedFresh" }); render(); });
+document.getElementById("btn-reset").addEventListener("click", () => { S = initialState(); currentWalk = null; for (const k in walkProgress) delete walkProgress[k]; render(); });
+
+document.getElementById("walk-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-walk]"); if (!b) return;
+  currentWalk = b.dataset.walk; renderWalks(S);
+});
+document.getElementById("walk-body").addEventListener("click", e => {
+  const b = e.target.closest("button[data-step]"); if (!b) return;
+  const w = WALKS.find(x => x.id === currentWalk);
+  runWalkTo(w, Number(b.dataset.step));
+});
+
+$stage.addEventListener("click", e => {
+  const copyBtn = e.target.closest("[data-copy]");
+  if (copyBtn) {
+    if (navigator.clipboard) navigator.clipboard.writeText(copyBtn.dataset.copy).catch(() => {});
+    const old = copyBtn.innerHTML;
+    copyBtn.innerHTML = copyBtn.classList.contains("copyicon") ? icon("check") : icon("check") + "<span>Copied</span>";
+    copyBtn.blur();
+    setTimeout(() => { copyBtn.innerHTML = old; }, 900);
+    return;
+  }
+  if (e.target.closest("[data-stop]") && !e.target.closest("[data-act]")) return;
+  const el = e.target.closest("[data-act]");
+  if (!el || el.disabled) return;
+  const raw = el.dataset.act;
+  // "word:{json}" actions carry their payload after the first colon; anything
+  // else is JSON with either a {name} (navigation) or a full action.
+  const colon = raw.indexOf(":");
+  const prefixed = colon > 0 && /^[a-z]+:/.test(raw) ? raw.slice(0, colon) : null;
+  const payload = prefixed ? JSON.parse(raw.slice(colon + 1)) : null;
+  if (prefixed === "open") {
+    S = dispatch(S, { type: "nav", screen: { name: "account", index: payload.index },
+      note: "Opened the account page of " + displayName(S, payload.index) + (byIndex(S, payload.index).archived ? " (archived - read-only)." : ".") });
+  } else if (prefixed === "expand") {
+    const open = S.screen.name === "row" && S.screen.index === payload.index;
+    S = { ...S, screen: open ? { name: "dashboard" } : { name: "row", index: payload.index },
+      lastAction: open ? "Closed the row." : "Expanded the row in place.", changed: "" };
+    render(); return;
+  } else if (prefixed) {
+    S = dispatch(S, { type: prefixed, ...payload });
+  } else {
+    let act;
+    try { act = JSON.parse(raw); } catch { return; }
+    if (act.name) S = dispatch(S, { type: "nav", screen: act, note: null });
+    else S = dispatch(S, act);
+  }
+  render();
+});
+
+$stage.addEventListener("input", e => {
+  const inp = e.target.closest("input[data-name]");
+  if (!inp || !S.edit) return;
+  S = dispatch(S, { type: "rename", index: Number(inp.dataset.name), text: inp.value });
+  renderStatePanel(S);
+});
+$stage.addEventListener("focusin", e => {
+  const inp = e.target.closest("input[data-name]");
+  if (inp) pendingFocus = inp.dataset.name;
+});
+$stage.addEventListener("keydown", e => {
+  if (e.target.closest("input[data-name]") && e.key === "Enter") e.target.blur();
+});
+
+render();
+</script>
+</body>
+</html>

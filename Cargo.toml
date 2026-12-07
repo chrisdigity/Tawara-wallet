@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0-beta"
 edition = "2024"
 # The Mochimo Cryptocurrency Engine License Agreement, version 1.0, the same
 # licence as the wallet library. It has no SPDX identifier, hence

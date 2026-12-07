@@ -8,7 +8,7 @@
 # file, its detached GPG signature SHA256SUMS.asc, and the public key
 # packaging/tawara-release-key.asc from the tagged commit. The signing key is a
 # secret of the "release" environment, which only v* tags can use. A tag whose
-# version carries a pre-release part (vX.Y.Z-rc1) is published as a pre-release.
+# version carries a pre-release part (vX.Y.Z-beta) is published as a pre-release.
 #
 # Every hour the job also looks at the library's main branch. When it has a
 # commit that no earlier run built, the packages are built against that commit
@@ -245,7 +245,7 @@ jobs:
           version_toml=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/Cargo.toml" \
             | awk '/^\[/ { p = ($0 == "[workspace.package]") } p && /^version/ { split($0, a, "\""); print a[2]; exit }')
           [ "$version" = "$version_toml" ] || { echo "tag $TAG does not match version $version_toml in Cargo.toml" >&2; exit 1; }
-          # A version with a pre-release part (0.2.0-rc1) is published as a
+          # A version with a pre-release part (0.2.0-beta) is published as a
           # pre-release, so it does not take the Latest spot from a full release.
           case "$version" in
             *-*) prerelease="--prerelease" ;;

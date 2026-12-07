@@ -7531,7 +7531,7 @@ Copyright notices are retained in src/* files where relevant.
 SIL Open Font License 1.1 (OFL-1.1)
 
 Used by:
-  tawara-app 0.1.0 https://github.com/adequatelimited/Tawara-wallet (authors: Adequate Systems HK Limited)
+  tawara-app 0.2.0-beta https://github.com/adequatelimited/Tawara-wallet (authors: Adequate Systems HK Limited)
 
 Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)
 
@@ -7632,7 +7632,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 SIL Open Font License 1.1 (OFL-1.1)
 
 Used by:
-  tawara-app 0.1.0 https://github.com/adequatelimited/Tawara-wallet (authors: Adequate Systems HK Limited)
+  tawara-app 0.2.0-beta https://github.com/adequatelimited/Tawara-wallet (authors: Adequate Systems HK Limited)
 
 Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
 
@@ -7732,7 +7732,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 SIL Open Font License 1.1 (OFL-1.1)
 
 Used by:
-  tawara-app 0.1.0 https://github.com/adequatelimited/Tawara-wallet (authors: Adequate Systems HK Limited)
+  tawara-app 0.2.0-beta https://github.com/adequatelimited/Tawara-wallet (authors: Adequate Systems HK Limited)
 
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
